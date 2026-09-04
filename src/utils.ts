@@ -1,3 +1,5 @@
+import * as os from 'os';
+
 export function sleep(ms: number) {
    return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -32,6 +34,33 @@ export function clamp(value: number, min: number, max: number) {
 
 export function ramp(value: number, zeroVal: number, oneVal: number): number {
    return clamp((value - zeroVal) / (oneVal - zeroVal), 0, 1);
+}
+
+// Interfaces that exist on this machine but don't carry LAN traffic.
+const VIRTUAL_INTERFACE = /^(lo|docker|br-|veth|virbr|tun|tap|zt|tailscale)/;
+
+/**
+ * The address other machines on our network use to reach us, if we have one.
+ * Only private IPv4 counts: browsers restrict requests to the local network,
+ * and they classify a globally-routable address as public no matter which
+ * network it happens to sit on.
+ */
+export function localIpAddress(
+   interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()
+): string | undefined {
+   for (const [name, addresses] of Object.entries(interfaces)) {
+      if (VIRTUAL_INTERFACE.test(name)) continue;
+      for (const address of addresses ?? []) {
+         if (address.internal || address.family !== 'IPv4') continue;
+         if (isPrivateIPv4(address.address)) return address.address;
+      }
+   }
+   return undefined;
+}
+
+function isPrivateIPv4(address: string): boolean {
+   const [a, b] = address.split('.').map(Number);
+   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 export function orThrow<T>(arg: T|undefined): T {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { ramp, clamp, StickyBool, sleep, ProtectedBool } from './utils';
+import * as os from 'os';
+import { ramp, clamp, StickyBool, sleep, ProtectedBool, localIpAddress } from './utils';
 
 describe("utils", () => {
    describe("ramp()", () => {
@@ -131,6 +132,40 @@ describe("utils", () => {
       it("should accept an arg that is the current value", () => {
          expect((new ProtectedBool(true)).get()).toBe(true);
          expect((new ProtectedBool(false)).get()).toBe(false);
+      });
+   });
+   describe("localIpAddress()", () => {
+      const iface = (address: string, family = 'IPv4', internal = false) => ({
+         address,
+         family,
+         internal,
+         netmask: '255.255.255.0',
+         mac: '00:00:00:00:00:00',
+         cidr: `${address}/24`,
+      }) as os.NetworkInterfaceInfo;
+
+      it("should find a private IPv4 address on a real interface", () => {
+         expect(localIpAddress({
+            lo: [iface('127.0.0.1', 'IPv4', true)],
+            eth0: [iface('192.168.1.57')],
+         })).toBe('192.168.1.57');
+      });
+
+      it("should skip interfaces that don't carry LAN traffic", () => {
+         expect(localIpAddress({
+            docker0: [iface('172.17.0.1')],
+            wlan0: [iface('10.0.0.4')],
+         })).toBe('10.0.0.4');
+      });
+
+      it("should ignore addresses a browser treats as public", () => {
+         expect(localIpAddress({
+            eth0: [iface('2605:59c0:2164:f610::1', 'IPv6'), iface('203.0.113.9')],
+         })).toBeUndefined();
+      });
+
+      it("should be undefined when there is no usable interface", () => {
+         expect(localIpAddress({})).toBeUndefined();
       });
    });
 });

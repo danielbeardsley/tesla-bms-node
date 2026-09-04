@@ -4,6 +4,7 @@ import { Request, Response, Application } from 'express';
 import { BatteryI } from "../battery/battery";
 import { BMS } from "../bms/bms";
 import { StorageInterface } from "../storage";
+import { localIpAddress } from "../utils";
 
 export class HistoryServer {
    private history: History;
@@ -55,10 +56,21 @@ export class HistoryServer {
             history: this.history.getValues(historyLimit),
             shunt: this.battery.shunt.getAllData(),
             storage: this.storage.get(),
+            localApiUrl: this.localApiUrl(),
             config: this.config,
             ...this.history.snapshotState,
          };
          res.json(response);
       });
+   }
+
+   /**
+    * Where a browser on our network can reach this server directly. Reads are
+    * usually proxied in from outside, but writes have to come straight here.
+    */
+   private localApiUrl(): string | undefined {
+      const ip = localIpAddress();
+      const port = this.config.history.httpPort;
+      return ip && port ? `http://${ip}:${port}` : undefined;
    }
 }

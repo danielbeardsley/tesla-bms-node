@@ -4,7 +4,7 @@ import { BMS } from './bms';
 import { BatteryI } from '../battery/battery';
 import { FakeBattery } from './fake-battery';
 import { getTestConfig } from '../test-config';
-import { orThrow, sleep } from '../utils';
+import { localIpAddress, orThrow, sleep } from '../utils';
 import { Command } from 'src/inverter/pylontech-command';
 import type { ChargeInfo } from '../inverter/commands/get-charge-discharge-info';
 import { HistoryColumns } from '../history/history';
@@ -164,6 +164,7 @@ describe('BMS History', () => {
             canbus: packetStats(0,0),
         });
         // Let the BMs read the battery and store the history
+        const localIp = localIpAddress();
         const resultCurrent = await fetch(`http://127.0.0.1:${port}/current`);
         const current = await resultCurrent.json();
         (current as ({timeSinceInverterComms: number|null})).timeSinceInverterComms = null; // we don't test this
@@ -206,6 +207,7 @@ describe('BMS History', () => {
             storage: {
                lastFullCharge: expect.any(Number),
             },
+            localApiUrl: localIp ? `http://${localIp}:${port}` : undefined,
             downtime: null,
             history: null,
             config: null,
