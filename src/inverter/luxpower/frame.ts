@@ -86,7 +86,54 @@ export function parseFrame(buf: Buffer): Frame {
    };
 }
 
-export function parseTranslatedData(payload: Buffer): RegisterBlock {
+/**
+ * Builds a READ request (function 3 holding or 4 input). Deliberately
+ * cannot build anything else: this module must never write to the inverter.
+ */
+export function buildReadRequest(opts: {
+   datalogSerial: string;
+   inverterSerial: string;
+   deviceFunction: typeof DeviceFunction.ReadHold | typeof DeviceFunction.ReadInput;
+   startRegister: number;
+   count: number;
+   protocol?: number;
+}): Buffer {
+   const { deviceFunction, startRegister, count } = opts;
+   if (deviceFunction !== DeviceFunction.ReadHold && deviceFunction !== DeviceFunction.ReadInput) {
+      throw new Error(`Refusing to build non-read function ${deviceFunction}`);
+   }
+   if (count < 1 || count > 127) throw new Error(`Bad register count ${count}`);
+   assertSerial(opts.datalogSerial);
+   assertSerial(opts.inverterSerial);
+
+   const data = Buffer.alloc(16);
+   data.writeUInt8(0, 0); // action: 0 = to inverter
+   data.writeUInt8(deviceFunction, 1);
+   data.write(opts.inverterSerial, 2, 10, 'ascii');
+   data.writeUInt16LE(startRegister, 12);
+   data.writeUInt16LE(count, 14);
+
+   const payload = Buffer.alloc(2 + data.length + 2);
+   payload.writeUInt16LE(data.length + 2, 0);
+   data.copy(payload, 2);
+   payload.writeUInt16LE(crc16Modbus(data), 2 + data.length);
+
+   const frame = Buffer.alloc(HEADER_LENGTH + payload.length);
+   frame.writeUInt16LE(PREFIX, 0);
+   frame.writeUInt16LE(opts.protocol ?? 2, 2);
+   frame.writeUInt16LE(frame.length - 6, 4);
+   frame.writeUInt8(1, 6);
+   frame.writeUInt8(TcpFunction.TranslatedData, 7);
+   frame.write(opts.datalogSerial, 8, 10, 'ascii');
+   payload.copy(frame, HEADER_LENGTH);
+   return frame;
+}
+
+function assertSerial(serial: string) {
+   if (!/^[\x20-\x7e]{10}$/.test(serial)) throw new Error(`Bad serial "${serial}"`);
+}
+
+export function parseTranslatedData(payload: Buffer, protocol = 2): RegisterBlock {
    const dataLength = payload.readUInt16LE(0);
    if (payload.length !== dataLength + 2) {
       throw new Error(`Payload length mismatch: says ${dataLength + 2}, got ${payload.length}`);
@@ -97,11 +144,14 @@ export function parseTranslatedData(payload: Buffer): RegisterBlock {
    const crcOk = crc16Modbus(payload.subarray(2, payload.length - 2)) === crcExpected;
    const values: number[] = [];
    const isReadResponse =
-      deviceFunction === DeviceFunction.ReadHold || deviceFunction === DeviceFunction.ReadInput;
+      payload.readUInt8(2) === 1 &&
+      (deviceFunction === DeviceFunction.ReadHold || deviceFunction === DeviceFunction.ReadInput);
    if (isReadResponse) {
-      const byteCount = payload.readUInt8(16);
-      for (let i = 0; i < byteCount; i += 2) {
-         values.push(payload.readUInt16LE(17 + i));
+      // Protocol 1 responses have no byte-count byte; values run up to the CRC
+      const valuesStart = protocol === 1 ? 16 : 17;
+      const byteCount = protocol === 1 ? payload.length - 2 - valuesStart : payload.readUInt8(16);
+      for (let i = 0; i + 1 < byteCount; i += 2) {
+         values.push(payload.readUInt16LE(valuesStart + i));
       }
    }
    return {

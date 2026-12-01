@@ -3,9 +3,11 @@
 Observed 2026-11-30 from dongle `BJ44300884` at 192.168.1.135, inverter
 `44830P0474`, firmware `ceaa-0709`, holding reg 19 (device type) = 54.
 
-Run the passive listener (never writes to the socket):
+Run the listener. Without `--poll` it's passive and never writes to the
+socket. With `--poll <s>` (minimum 5) it sends input-register READ requests
+on that interval:
 
-    npx vite-node src/inverter/luxpower/listen.ts -- 192.168.1.135 --json [--raw capture.txt]
+    npx vite-node src/inverter/luxpower/listen.ts -- 192.168.1.135 --json [--poll 10] [--raw capture.txt]
 
 ## What the dongle sends without being asked
 
@@ -16,9 +18,39 @@ Run the passive listener (never writes to the socket):
 - All frames use protocol 5. Its layout matches protocol 2: read responses
   carry a byte-count byte, and the CRC16/MODBUS covers the data frame.
 
-For data faster than every 2 minutes we would have to send read requests
-(fn 3/4) to the dongle. That's still read-only for the inverter, but it means
-writing to the socket, so it hasn't been tried.
+## Polling with read requests (tested 2026-12-01)
+
+- A 38-byte request is accepted: protocol 2, action 0, fn 3 or 4, the
+  inverter serial, start register and count. The reply still comes back as
+  protocol 5, with a byte-count byte.
+- Up to 127 registers per request works for both inputs (0–380) and holdings
+  (0–507).
+- Round trip is about 240 ms. The dongle handles requests one at a time, about
+  one every 200 ms. At 150 ms spacing requests queue up (latency grew to
+  ~1 s). At 50 ms spacing it **dropped 4 of 20**. Wait for each reply, or
+  space requests at least 300 ms apart.
+- A full input refresh (3 × 127 registers) takes about 0.75 s. `--poll 10`
+  ran without problems alongside the dongle's own 2-minute dumps; replies
+  interleave and are matched by start register.
+
+## Inverter settings seen (holding regs, 2026-12-01)
+
+These come from the inverter's own config. With BMS comms active, the BMS
+limits (input 81–84) take precedence over the voltage-based ones.
+
+| reg | value | meaning |
+|---|---|---|
+| 21 | 0x381 | FuncEn: EPS on, AC charge enabled, normal (not standby) |
+| 99/100 | 57.4 V / 42.0 V | lead-acid charge ref / cutoff (unused with BMS) |
+| 101/102 | 250 A / 250 A | charge / discharge current limits |
+| 105 | 60 % | on-grid end-of-discharge SOC |
+| 125 | 9 % | off-grid (EPS) cutoff SOC |
+| 145 | 0 | output priority: battery first |
+| 147/148 | 50 Ah / 48.0 V | configured battery capacity / nominal V |
+| 160/161 | 20 % / 25 % | AC charge start / end SOC |
+| 168 | 100 A | AC charge battery current |
+| 205 | 0 | grid type: split-phase 240 |
+| 227/228 | 101 / 59.5 V | system charge SOC limit (101 = never stop) / V limit |
 
 ## Verified against live data
 

@@ -1,12 +1,22 @@
 /**
- * Passive listener for the EG4 / Luxpower WiFi dongle (TCP port 8000).
- * Never writes to the socket: it only decodes what the dongle broadcasts.
+ * Listener for the EG4 / Luxpower WiFi dongle (TCP port 8000).
  *
- *   npx vite-node src/inverter/luxpower/listen.ts -- <host> [--raw file] [--json]
+ * By default it's purely passive and only decodes what the dongle broadcasts
+ * (a full input dump every ~2 minutes). With --poll <seconds> it also sends
+ * READ requests for input registers 0-380 on that interval. It never sends
+ * anything but reads (buildReadRequest refuses other functions).
+ *
+ *   npx vite-node src/inverter/luxpower/listen.ts -- <host> [--poll s] [--raw file] [--json]
  */
 import fs from 'node:fs';
 import net from 'node:net';
-import { DeviceFunction, FrameReader, parseTranslatedData, TcpFunction } from './frame';
+import {
+   buildReadRequest,
+   DeviceFunction,
+   FrameReader,
+   parseTranslatedData,
+   TcpFunction,
+} from './frame';
 import { decodeInputs, decodeHolding, RegisterCache } from './registers';
 
 const args = process.argv.slice(2).filter(a => a !== '--');
@@ -16,6 +26,13 @@ const rawOut = rawIndex >= 0 ? fs.createWriteStream(args[rawIndex + 1]) : null;
 const json = args.includes('--json');
 const portIndex = args.indexOf('--port');
 const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 8000;
+const pollIndex = args.indexOf('--poll');
+const pollSeconds = pollIndex >= 0 ? Number(args[pollIndex + 1]) : 0;
+if (pollIndex >= 0 && !(pollSeconds >= 5)) {
+   console.error('--poll must be at least 5 seconds');
+   process.exit(2);
+}
+let serials: { datalogSerial: string; inverterSerial: string } | undefined;
 
 const reader = new FrameReader();
 const inputs = new RegisterCache();
@@ -36,7 +53,19 @@ socket.on('data', chunk => {
          console.error(`tcp function 0x${frame.tcpFunction.toString(16)}, ${frame.payload.length}B`);
          continue;
       }
-      const block = parseTranslatedData(frame.payload);
+      const block = parseTranslatedData(frame.payload, frame.protocol);
+      if (frame.payload.readUInt8(2) === 0) {
+         console.error(`request seen: fn=${block.deviceFunction} start=${block.startRegister}`);
+         continue;
+      }
+      if (block.deviceFunction & 0x80) {
+         console.error(`exception reply: fn=0x${block.deviceFunction.toString(16)}`);
+         continue;
+      }
+      if (!serials && block.crcOk) {
+         serials = { datalogSerial: frame.datalogSerial, inverterSerial: block.inverterSerial };
+         if (pollSeconds) startPolling();
+      }
       const label = `fn=${block.deviceFunction} regs ${block.startRegister}..${block.startRegister + block.values.length - 1}`;
       if (!block.crcOk) {
          console.error(`${label}: bad CRC, ignoring`);
@@ -60,6 +89,27 @@ socket.on('close', () => {
    process.exit(1);
 });
 socket.on('error', err => console.error('socket error:', err.message));
+
+function startPolling() {
+   console.error(`polling input registers every ${pollSeconds}s`);
+   const poll = () => {
+      [0, 127, 254].forEach((startRegister, i) => {
+         setTimeout(() => {
+            if (!serials || socket.destroyed) return;
+            socket.write(
+               buildReadRequest({
+                  ...serials,
+                  deviceFunction: DeviceFunction.ReadInput,
+                  startRegister,
+                  count: 127,
+               })
+            );
+         }, i * 500);
+      });
+   };
+   poll();
+   setInterval(poll, pollSeconds * 1000);
+}
 
 function print(values: Record<string, unknown>) {
    if (json) {
