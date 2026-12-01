@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as os from 'os';
 import { ramp, clamp, StickyBool, sleep, ProtectedBool, localIpAddress } from './utils';
 
@@ -38,26 +38,39 @@ describe("utils", () => {
          expect(sb.get()).toBe(false);
       });
 
-      it("should stick to true as long as configured", async () => {
-         const sb = new StickyBool(false, 0.005, 0);
-         sb.set(true);
-         expect(sb.get()).toBe(true);
-         sb.set(false);
-         expect(sb.get()).toBe(true);
-         await sleep(5);
-         sb.set(false);
-         expect(sb.get()).toBe(false);
-      });
+      // Fake timers so the clock moves exactly; real sleeps that end right
+      // at the sticky boundary were flaky under load.
+      describe("with a controlled clock", () => {
+         beforeEach(() => vi.useFakeTimers());
+         afterEach(() => vi.useRealTimers());
 
-      it("should stick to false as long as configured", async () => {
-         const sb = new StickyBool(true, 0, 0.005);
-         sb.set(false);
-         expect(sb.get()).toBe(false);
-         sb.set(true);
-         expect(sb.get()).toBe(false);
-         await sleep(6);
-         sb.set(true);
-         expect(sb.get()).toBe(true);
+         it("should stick to true as long as configured", () => {
+            const sb = new StickyBool(false, 0.005, 0);
+            sb.set(true);
+            expect(sb.get()).toBe(true);
+            sb.set(false);
+            expect(sb.get()).toBe(true);
+            vi.advanceTimersByTime(4);
+            sb.set(false);
+            expect(sb.get()).toBe(true);
+            vi.advanceTimersByTime(1);
+            sb.set(false);
+            expect(sb.get()).toBe(false);
+         });
+
+         it("should stick to false as long as configured", () => {
+            const sb = new StickyBool(true, 0, 0.005);
+            sb.set(false);
+            expect(sb.get()).toBe(false);
+            sb.set(true);
+            expect(sb.get()).toBe(false);
+            vi.advanceTimersByTime(4);
+            sb.set(true);
+            expect(sb.get()).toBe(false);
+            vi.advanceTimersByTime(1);
+            sb.set(true);
+            expect(sb.get()).toBe(true);
+         });
       });
 
       it("getRemainingS() should return time left before value can change", async () => {
