@@ -18,6 +18,7 @@ class FakeDongle {
    overlapping = 0;
    connections = 0;
    ignoreNext = 0;
+   corruptNext = 0;
    sockets: net.Socket[] = [];
    private inFlight = 0;
    private regs = loadCapture();
@@ -54,9 +55,13 @@ class FakeDongle {
                continue;
             }
             this.inFlight++;
+            const corrupt = this.corruptNext > 0;
+            if (corrupt) this.corruptNext--;
             setTimeout(() => {
                this.inFlight--;
-               if (!socket.destroyed) socket.write(this.respond(req));
+               const reply = this.respond(req);
+               if (corrupt) reply[40] ^= 0xff; // breaks the CRC
+               if (!socket.destroyed) socket.write(reply);
             }, this.replyDelayMs);
          }
       });
@@ -108,6 +113,7 @@ describe('LuxpowerDongle', () => {
          host: '127.0.0.1',
          port,
          pollIntervalMs: 50,
+         downtimeS: 0.3,
          requestTimeoutMs: 200,
          reconnectDelayMs: 50,
       });
@@ -186,5 +192,43 @@ describe('LuxpowerDongle', () => {
       await sleep(200);
       expect(fake.requests).toHaveLength(0);
       expect(dongle.getCurrent()).toBeUndefined();
+   });
+
+   describe('health', () => {
+      it('counts requests, and requests without a valid reply as bad', async () => {
+         const fakeDongle = new FakeDongle();
+         fakeDongle.ignoreNext = 1;
+         fakeDongle.corruptNext = 0;
+         await startDongle(fakeDongle);
+         await waitFor(() => fake.requests.length >= 2);
+         fake.corruptNext = 1;
+         await waitFor(() => fake.requests.length >= 10);
+         const stats = dongle.packetStats.getStatsAndReset();
+         // One dropped reply, one bad CRC
+         expect(stats.bad).toBe(2);
+         expect(stats.total).toBeGreaterThanOrEqual(9);
+         expect(dongle.packetStats.getStatsAndReset()).toEqual({ total: expect.any(Number), bad: 0 });
+      });
+
+      it('reports up while replies arrive, and down after they stop', async () => {
+         await startDongle();
+         await waitFor(() => dongle.getCurrent() !== undefined);
+         expect(dongle.downtime.getDowntime().isUp).toBe(true);
+         fake.ignoreNext = Infinity;
+         await waitFor(() => !dongle.downtime.getDowntime().isUp);
+         expect(dongle.isConnected).toBe(true); // connected, but no answers
+         fake.ignoreNext = 0;
+         await waitFor(() => dongle.downtime.getDowntime().isUp);
+         expect(dongle.downtime.getDowntime().eventCount).toBe(1);
+      });
+
+      it('tracks the connection state', async () => {
+         await startDongle();
+         expect(dongle.isConnected).toBe(false);
+         await waitFor(() => dongle.isConnected);
+         fake.dropConnections();
+         await waitFor(() => !dongle.isConnected);
+         await waitFor(() => dongle.isConnected);
+      });
    });
 });

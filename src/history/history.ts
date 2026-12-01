@@ -30,6 +30,10 @@ export type HistoryColumns = {
       total: number[];
       bad: number[];
    };
+   dongle: {
+      total: number[];
+      bad: number[];
+   };
    inverter: InverterColumns;
 }
 
@@ -55,6 +59,10 @@ type HistoryRecord = {
       bad: number;
    };
    canbus: {
+      total: number;
+      bad: number;
+   };
+   dongle: {
       total: number;
       bad: number;
    };
@@ -105,6 +113,10 @@ export class History {
             total: empty(),
             bad: empty(),
          },
+         dongle: {
+            total: empty(),
+            bad: empty(),
+         },
          inverter: mapPowerFlow(() => new Array(samplesToKeep).fill(null)),
       };
       this.snapshotState = {};
@@ -131,6 +143,8 @@ export class History {
       this.values.shunt.bad[this.index] = values.shunt.bad;
       this.values.canbus.total[this.index] = values.canbus.total;
       this.values.canbus.bad[this.index] = values.canbus.bad;
+      this.values.dongle.total[this.index] = values.dongle.total;
+      this.values.dongle.bad[this.index] = values.dongle.bad;
       for (const key of PowerFlowKeys) {
          this.values.inverter[key][this.index] = values.inverter?.[key] ?? null;
       }
@@ -167,6 +181,10 @@ export class History {
          canbus: {
             total: this.linearize(this.values.canbus.total, count),
             bad: this.linearize(this.values.canbus.bad, count),
+         },
+         dongle: {
+            total: this.linearize(this.values.dongle.total, count),
+            bad: this.linearize(this.values.dongle.bad, count),
          },
          inverter: mapPowerFlow(key => this.linearize(this.values.inverter[key], count)),
       };

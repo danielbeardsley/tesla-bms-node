@@ -29,7 +29,8 @@
       "dongle": {
          "host": "192.168.1.135",
          "port": 8000,
-         "pollIntervalMs": 2000
+         "pollIntervalMs": 2000,
+         "downtimeS": 10
       }
    }
 }

@@ -55,6 +55,7 @@ export class HistoryServer {
                 // canbus: this.bms.canbusInverter.downtime.getDowntime(),
                 battery: this.battery.downtime.getDowntime(),
                 shunt: this.battery.shunt.downtime.getDowntime(),
+                ...(this.inverterMonitor ? { dongle: this.inverterMonitor.downtime.getDowntime() } : {}),
             },
             history: this.history.getValues(historyLimit),
             shunt: this.battery.shunt.getAllData(),

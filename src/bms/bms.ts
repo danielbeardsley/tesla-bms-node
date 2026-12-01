@@ -192,6 +192,7 @@ class BMS {
             shunt: this.battery.shunt.isConnected,
             rs485: this.inverter.isConnected,
             canbus: this.canbusInverter.isConnected,
+            ...(this.inverterMonitor ? { dongle: this.inverterMonitor.isConnected } : {}),
         };
     }
 
@@ -304,6 +305,7 @@ class BMS {
             rs485: this.inverter.packetStats.getStatsAndReset(),
             shunt: this.battery.shunt.packetStats.getStatsAndReset(),
             canbus: this.canbusInverter.packetStats.getStatsAndReset(),
+            dongle: this.inverterMonitor?.packetStats.getStatsAndReset() ?? { total: 0, bad: 0 },
             inverter: this.inverterMonitor?.getAveragePowerFlowAndReset(),
         });
     }

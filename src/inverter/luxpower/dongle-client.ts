@@ -1,5 +1,7 @@
 import net from 'node:net';
 import { inverterLogger as logger } from '../../logger';
+import { Downtime } from '../../history/downtime';
+import { PacketStats } from '../../comms/packet-stats';
 import {
    buildReadRequest,
    DeviceFunction,
@@ -20,12 +22,19 @@ export interface InverterMonitorI {
    getCurrent(): InverterCurrent | undefined;
    getAveragePowerFlowAndReset(): InverterPowerFlow | undefined;
    stop(): void;
+   // TCP connection to the dongle is open
+   readonly isConnected: boolean;
+   // Up whenever a valid reply arrives from the inverter
+   readonly downtime: Downtime;
+   // total = requests sent, bad = requests with no valid reply
+   readonly packetStats: PacketStats;
 }
 
 export type DongleOptions = {
    host: string;
    port: number;
    pollIntervalMs: number;
+   downtimeS: number;
    holdingRefreshMs?: number;
    requestTimeoutMs?: number;
    reconnectDelayMs?: number;
@@ -47,6 +56,9 @@ const BLOCK_SIZE = 127;
 export class LuxpowerDongle implements InverterMonitorI {
    readonly inputs = new RegisterCache();
    readonly holding = new RegisterCache();
+   readonly downtime: Downtime;
+   readonly packetStats = new PacketStats();
+   private connected = false;
    private readonly opts: Required<DongleOptions>;
    private socket?: net.Socket;
    private reader = new FrameReader();
@@ -66,6 +78,11 @@ export class LuxpowerDongle implements InverterMonitorI {
          reconnectDelayMs: 5_000,
          ...opts,
       };
+      this.downtime = new Downtime(`${opts.host}:${opts.port}`, 'dongle', opts.downtimeS * 1000);
+   }
+
+   get isConnected(): boolean {
+      return this.connected;
    }
 
    start() {
@@ -98,6 +115,7 @@ export class LuxpowerDongle implements InverterMonitorI {
       // Polling keeps the link busy; silence means the dongle is gone
       socket.setTimeout(Math.max(15_000, this.opts.pollIntervalMs * 5));
       socket.on('connect', () => {
+         this.connected = true;
          logger.info('Connected to inverter dongle');
          // The dongle sends a holding-register dump on connect, which
          // tells us the serials we need to make requests.
@@ -109,7 +127,10 @@ export class LuxpowerDongle implements InverterMonitorI {
       });
       socket.on('error', err => logger.warn('Inverter dongle socket error: %s', err.message));
       socket.on('close', () => {
-         if (this.socket === socket) this.socket = undefined;
+         if (this.socket === socket) {
+            this.socket = undefined;
+            this.connected = false;
+         }
          this.pending?.done(false);
          if (!this.stopped) {
             logger.info('Inverter dongle connection closed, retrying');
@@ -138,6 +159,7 @@ export class LuxpowerDongle implements InverterMonitorI {
          }
          const fromInverter = frame.payload.readUInt8(2) === 1;
          if (!fromInverter || !block.crcOk || !block.values.length) continue;
+         this.downtime.up();
 
          if (block.deviceFunction === DeviceFunction.ReadInput) {
             this.inputs.update(block.startRegister, block.values);
@@ -209,11 +231,14 @@ export class LuxpowerDongle implements InverterMonitorI {
          const finish = (ok: boolean) => {
             if (this.pending?.done !== finish) return;
             this.pending = undefined;
+            // Replies with a bad CRC are ignored, so they end up here too
+            if (!ok && !this.stopped) this.packetStats.incrementBad();
             clearTimeout(timer);
             this.timers.delete(timer);
             resolve(ok);
          };
          this.pending = { fn, start, done: finish };
+         this.packetStats.incrementTotal();
          socket.write(
             buildReadRequest({
                ...this.serials!,

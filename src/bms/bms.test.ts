@@ -122,8 +122,15 @@ describe('BMS inverter readings', () => {
 
     function fakeMonitor(): InverterMonitorI & { stopped: boolean } {
         let averaged = false;
+        const packetStats = new PacketStats();
+        packetStats.incrementTotal();
+        packetStats.incrementTotal();
+        packetStats.incrementBad();
         return {
             stopped: false,
+            isConnected: true,
+            downtime: new Downtime('127.0.0.1:8000', 'dongle', 10_000),
+            packetStats,
             getCurrent: () => ({ ...flow, gridL1Volts: 120.1, gridL2Volts: 121.2, updatedAt: 1000 }),
             // One average, then nothing (no new samples)
             getAveragePowerFlowAndReset() {
@@ -165,6 +172,18 @@ describe('BMS inverter readings', () => {
         }
         // Grid volts are only on /current
         expect(history.inverter).not.toHaveProperty('gridL1Volts');
+
+        // Dongle health, alongside RS485's
+        const health = current as unknown as {
+            serialConnected: Record<string, boolean>,
+            downtime: Record<string, { name: string, isUp: boolean }>,
+        };
+        expect(health.serialConnected.dongle).toBe(true);
+        expect(health.downtime.dongle).toMatchObject({ name: 'dongle', isUp: true });
+        const stats = (history as unknown as { dongle: { total: number[], bad: number[] } }).dongle;
+        expect(stats.total[0]).toBe(2);
+        expect(stats.bad[0]).toBe(1);
+        expect(stats.total.slice(1).every(v => v === 0)).toBe(true);
 
         bms.stop();
         expect(monitor.stopped).toBe(true);
@@ -227,6 +246,7 @@ describe('BMS History', () => {
             rs485: packetStats(0,0),
             shunt: packetStats(0,0),
             canbus: packetStats(0,0),
+            dongle: packetStats(0,0),
             // No inverter dongle configured
             inverter: {
                 pv1Watts: [null],
@@ -242,6 +262,10 @@ describe('BMS History', () => {
         const localIp = localIpAddress();
         const resultCurrent = await fetch(`http://127.0.0.1:${port}/current`);
         const current = await resultCurrent.json();
+        const { serialConnected, downtime } = current as { serialConnected: object, downtime: object };
+        // No dongle configured, so no dongle keys
+        expect(serialConnected).not.toHaveProperty('dongle');
+        expect(downtime).not.toHaveProperty('dongle');
         (current as ({timeSinceInverterComms: number|null})).timeSinceInverterComms = null; // we don't test this
         (current as ({serialConnected: object|null})).serialConnected = null; // we don't test this
         (current as ({downtime: object|null})).downtime = null; // we don't test this

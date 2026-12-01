@@ -53,6 +53,8 @@ describe('History module', () => {
       expect(values1.batteryVolts).toEqual([7]);
 
       expect(values2.tesla.total).toEqual([12, 13]);
+      expect(values2.dongle.total).toEqual([20, 21]);
+      expect(values2.dongle.bad).toEqual([21, 22]);
 
       expect(values3.stateOfCharge).toEqual([0.05, 0.06, 0.07]);
       expect(values1.stateOfCharge).toEqual([0.07]);
@@ -79,6 +81,7 @@ function sampleRecord(i: number) {
          rs485: packetStats(i+9, i+10),
          shunt: packetStats(i+11, i+12),
          canbus: packetStats(i+13, i+14),
+         dongle: packetStats(i+15, i+16),
    };
 }
 

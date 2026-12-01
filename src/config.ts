@@ -117,6 +117,8 @@ const ConfigSchema = z.object({
          // The dongle answers a request every ~250ms and a poll is 3
          // requests, so don't go much below 1s.
          pollIntervalMs: z.number().int().min(1000),
+         // No valid reply for this long counts as downtime
+         downtimeS: z.number().int().min(1),
       })),
    }),
 });
