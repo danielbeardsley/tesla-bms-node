@@ -10,10 +10,12 @@ import { DeviceFunction, FrameReader, parseTranslatedData, TcpFunction } from '.
 import { decodeInputs, decodeHolding, RegisterCache } from './registers';
 
 const args = process.argv.slice(2).filter(a => a !== '--');
-const host = args.find(a => !a.startsWith('--')) ?? '192.168.1.135';
+const host = args[0] && !args[0].startsWith('--') ? args[0] : '192.168.1.135';
 const rawIndex = args.indexOf('--raw');
 const rawOut = rawIndex >= 0 ? fs.createWriteStream(args[rawIndex + 1]) : null;
 const json = args.includes('--json');
+const portIndex = args.indexOf('--port');
+const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 8000;
 
 const reader = new FrameReader();
 const inputs = new RegisterCache();
@@ -22,7 +24,7 @@ const t0 = Date.now();
 let printInputsTimer: NodeJS.Timeout | undefined;
 let printHoldingTimer: NodeJS.Timeout | undefined;
 
-const socket = net.connect(8000, host, () => console.error(`connected to ${host}:8000`));
+const socket = net.connect(port, host, () => console.error(`connected to ${host}:${port}`));
 socket.on('data', chunk => {
    rawOut?.write(`${Date.now() - t0} ${chunk.toString('hex')}\n`);
    for (const frame of reader.push(chunk)) {
