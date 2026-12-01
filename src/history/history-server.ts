@@ -5,6 +5,7 @@ import { BatteryI } from "../battery/battery";
 import { BMS } from "../bms/bms";
 import { StorageInterface } from "../storage";
 import { localIpAddress } from "../utils";
+import type { InverterMonitorI } from "../inverter/luxpower/dongle-client";
 
 export class HistoryServer {
    private history: History;
@@ -12,8 +13,10 @@ export class HistoryServer {
    private config: Config;
    private bms: BMS;
    private storage: StorageInterface;
+   private inverterMonitor?: InverterMonitorI;
 
-   constructor(app: Application, history: History, battery: BatteryI, config: Config, bms: BMS, storage: StorageInterface) {
+   constructor(app: Application, history: History, battery: BatteryI, config: Config, bms: BMS, storage: StorageInterface, inverterMonitor?: InverterMonitorI) {
+      this.inverterMonitor = inverterMonitor;
       this.history = history;
       this.battery = battery;
       this.config = config;
@@ -52,9 +55,11 @@ export class HistoryServer {
                 // canbus: this.bms.canbusInverter.downtime.getDowntime(),
                 battery: this.battery.downtime.getDowntime(),
                 shunt: this.battery.shunt.downtime.getDowntime(),
+                ...(this.inverterMonitor ? { dongle: this.inverterMonitor.downtime.getDowntime() } : {}),
             },
             history: this.history.getValues(historyLimit),
             shunt: this.battery.shunt.getAllData(),
+            inverter: this.inverterMonitor?.getCurrent() ?? null,
             storage: this.storage.get(),
             localApiUrl: this.localApiUrl(),
             config: this.config,

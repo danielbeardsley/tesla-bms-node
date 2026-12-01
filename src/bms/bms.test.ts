@@ -12,6 +12,8 @@ import { Downtime } from '../history/downtime';
 import { PacketStats } from '../comms/packet-stats';
 import { StorageInterface, type StorageValues } from '../storage';
 import { createApp } from '../server/server';
+import type { InverterMonitorI } from '../inverter/luxpower/dongle-client';
+import type { InverterPowerFlow } from '../inverter/luxpower/inverter-values';
 
 describe('BMS', () => {
     it('Should read from the battery immediately', async () => {
@@ -107,6 +109,88 @@ describe('BMS', () => {
     });
 });
 
+describe('BMS inverter readings', () => {
+    const flow: InverterPowerFlow = {
+        pv1Watts: 1200,
+        pv2Watts: 800,
+        batteryChargeWatts: -500,
+        gridImportWatts: 300,
+        acChargeWatts: 0,
+        inverterOutputWatts: 2400,
+        loadWatts: 2700,
+    };
+
+    function fakeMonitor(): InverterMonitorI & { stopped: boolean } {
+        let averaged = false;
+        const packetStats = new PacketStats();
+        packetStats.incrementTotal();
+        packetStats.incrementTotal();
+        packetStats.incrementBad();
+        return {
+            stopped: false,
+            isConnected: true,
+            downtime: new Downtime('127.0.0.1:8000', 'dongle', 10_000),
+            packetStats,
+            getCurrent: () => ({ ...flow, gridL1Volts: 120.1, gridL2Volts: 121.2, updatedAt: 1000 }),
+            // One average, then nothing (no new samples)
+            getAveragePowerFlowAndReset() {
+                if (averaged) return undefined;
+                averaged = true;
+                return flow;
+            },
+            stop() { this.stopped = true; },
+        };
+    }
+
+    it('Should expose current inverter values and power-flow history', async () => {
+        const config = getTestConfig();
+        const port = config.history.httpPort = 8091;
+        const battery = new FakeBattery();
+        const app = createApp();
+        const server = app.listen(port);
+        const monitor = fakeMonitor();
+        config.bms.intervalS = 0;
+        const bms = new BMS(battery, getInverter(), getCanbusInverter(battery), config, fakeStorage(), app, monitor);
+        await bms.init();
+        bms.start();
+        await sleep(5);
+
+        const current = await (await fetch(`http://127.0.0.1:${port}/current`)).json() as { inverter: object };
+        expect(current.inverter).toEqual({
+            ...flow,
+            gridL1Volts: 120.1,
+            gridL2Volts: 121.2,
+            updatedAt: 1000,
+        });
+
+        const history = await (await fetch(`http://127.0.0.1:${port}/history`)).json() as { inverter: Record<string, (number|null)[]> };
+        // First record has the averaged sample, later ones had no new readings
+        expect(Object.keys(history.inverter)).toEqual(Object.keys(flow));
+        for (const [key, value] of Object.entries(flow)) {
+            expect(history.inverter[key][0]).toBe(value);
+            expect(history.inverter[key].slice(1).every(v => v === null)).toBe(true);
+        }
+        // Grid volts are only on /current
+        expect(history.inverter).not.toHaveProperty('gridL1Volts');
+
+        // Dongle health, alongside RS485's
+        const health = current as unknown as {
+            serialConnected: Record<string, boolean>,
+            downtime: Record<string, { name: string, isUp: boolean }>,
+        };
+        expect(health.serialConnected.dongle).toBe(true);
+        expect(health.downtime.dongle).toMatchObject({ name: 'dongle', isUp: true });
+        const stats = (history as unknown as { dongle: { total: number[], bad: number[] } }).dongle;
+        expect(stats.total[0]).toBe(2);
+        expect(stats.bad[0]).toBe(1);
+        expect(stats.total.slice(1).every(v => v === 0)).toBe(true);
+
+        bms.stop();
+        expect(monitor.stopped).toBe(true);
+        server.close();
+    });
+});
+
 describe('BMS History', () => {
     it('Should expose module balancing state in /current', async () => {
         const config = getTestConfig();
@@ -162,11 +246,26 @@ describe('BMS History', () => {
             rs485: packetStats(0,0),
             shunt: packetStats(0,0),
             canbus: packetStats(0,0),
+            dongle: packetStats(0,0),
+            // No inverter dongle configured
+            inverter: {
+                pv1Watts: [null],
+                pv2Watts: [null],
+                batteryChargeWatts: [null],
+                gridImportWatts: [null],
+                acChargeWatts: [null],
+                inverterOutputWatts: [null],
+                loadWatts: [null],
+            },
         });
         // Let the BMs read the battery and store the history
         const localIp = localIpAddress();
         const resultCurrent = await fetch(`http://127.0.0.1:${port}/current`);
         const current = await resultCurrent.json();
+        const { serialConnected, downtime } = current as { serialConnected: object, downtime: object };
+        // No dongle configured, so no dongle keys
+        expect(serialConnected).not.toHaveProperty('dongle');
+        expect(downtime).not.toHaveProperty('dongle');
         (current as ({timeSinceInverterComms: number|null})).timeSinceInverterComms = null; // we don't test this
         (current as ({serialConnected: object|null})).serialConnected = null; // we don't test this
         (current as ({downtime: object|null})).downtime = null; // we don't test this
@@ -212,6 +311,7 @@ describe('BMS History', () => {
             history: null,
             config: null,
             shunt: {},
+            inverter: null,
         });
         bms.stop();
         server.close();

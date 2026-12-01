@@ -25,6 +25,12 @@
       "serialPort": {
          "deviceName": "/dev/ttyUSB1",
          "baudRate": 9600
+      },
+      "dongle": {
+         "host": "192.168.1.135",
+         "port": 8000,
+         "pollIntervalMs": 2000,
+         "downtimeS": 10
       }
    }
 }

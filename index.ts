@@ -12,6 +12,7 @@ import { VictronSmartShunt } from './src/battery/shunt';
 import { batteryLogger, inverterLogger, logger } from './src/logger';
 import { discoverModules } from './src/battery/tesla-module-factory';
 import { Storage } from './src/storage';
+import { LuxpowerDongle } from './src/inverter/luxpower/dongle-client';
 
 async function getTeslaComms() {
    const config = getConfig();
@@ -71,6 +72,17 @@ async function getCanbusInverter(battery: Battery) {
    return serial;
 }
 
+function getInverterMonitor() {
+   const dongleConfig = getConfig().inverter.dongle;
+   if (!dongleConfig) {
+      inverterLogger.info('No inverter dongle configured, skipping register polling');
+      return undefined;
+   }
+   const dongle = new LuxpowerDongle(dongleConfig);
+   dongle.start();
+   return dongle;
+}
+
 async function main() {
    const config = getConfig();
    const storage = new Storage('./storage.json');
@@ -85,7 +97,8 @@ async function main() {
    const battery = await getBattery();
    const inverter = await getInverter();
    const canbusInverter = await getCanbusInverter(battery);
-   const bms = new BMS(battery, inverter, canbusInverter, config, storage, appServer?.app);
+   const inverterMonitor = getInverterMonitor();
+   const bms = new BMS(battery, inverter, canbusInverter, config, storage, appServer?.app, inverterMonitor);
    await bms.init();
    await bms.start();
 
