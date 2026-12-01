@@ -72,7 +72,7 @@
             "stopChargeAtPct": 85,
             "resumeChargeAtPct": 83,
             "stopDischargeAtPct": 10,
-            "resumeDischargeAtPct": 25,
+            "resumeDischargeAtPct": 13,
             "rechargeDelaySec": 600,
             "daysBetweenSynchronizations": 40,
             "synchronizationVoltage": 48.8,
@@ -100,6 +100,12 @@
          "deviceName": "",
          "baudRate": 115200,
          "transmitIntervalMs": 1000
+      },
+      "dongle": {
+         "host": "192.168.1.135",
+         "port": 8000,
+         "pollIntervalMs": 2000,
+         "downtimeS": 10
       }
    }
 }
