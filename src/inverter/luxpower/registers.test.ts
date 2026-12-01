@@ -1,26 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DeviceFunction, FrameReader, parseTranslatedData } from './frame';
-import { decodeHolding, decodeInputs, RegisterCache } from './registers';
-
-function loadCapture() {
-   const reader = new FrameReader();
-   const inputs = new RegisterCache();
-   const holding = new RegisterCache();
-   const lines = fs
-      .readFileSync(path.join(__dirname, 'fixtures/capture-2026-11-30.txt'), 'utf8')
-      .trim()
-      .split('\n');
-   for (const line of lines) {
-      for (const frame of reader.push(Buffer.from(line.split(' ')[1], 'hex'))) {
-         const block = parseTranslatedData(frame.payload);
-         const cache = block.deviceFunction === DeviceFunction.ReadInput ? inputs : holding;
-         cache.update(block.startRegister, block.values);
-      }
-   }
-   return { inputs, holding };
-}
+import { decodeHolding, decodeInputs } from './registers';
+import { loadCapture } from './test-helpers';
 
 describe('12000XP registers', () => {
    const { inputs, holding } = loadCapture();

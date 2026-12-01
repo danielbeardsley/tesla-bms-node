@@ -21,6 +21,7 @@ import { Downtime } from '../history/downtime';
 import { type StorageInterface } from '../storage';
 import { Application } from 'express';
 import { registerChargingRoutes } from '../server/charging-routes';
+import type { InverterMonitorI } from '../inverter/luxpower/dongle-client';
 
 const BATTERY_ADDRESS = 2;
 
@@ -39,9 +40,11 @@ class BMS {
         latterby: ChargingModule;
     }
     public readonly inverterRs485Downtime: Downtime;
+    private inverterMonitor?: InverterMonitorI;
 
-    constructor(battery: BatteryI, inverter: Inverter, canbusInverter: CanbusSerialPortI, config: Config, storage: StorageInterface, app?: Application) {
+    constructor(battery: BatteryI, inverter: Inverter, canbusInverter: CanbusSerialPortI, config: Config, storage: StorageInterface, app?: Application, inverterMonitor?: InverterMonitorI) {
         this.battery = battery;
+        this.inverterMonitor = inverterMonitor;
         this.config = config;
         this.inverter = inverter;
         this.canbusInverter = canbusInverter;
@@ -50,7 +53,7 @@ class BMS {
         logger.info("Using history config %j", config.history);
         this.history = new History(config.history.samplesToKeep);
         if (app) {
-            new HistoryServer(app, this.history, battery, config, this, storage);
+            new HistoryServer(app, this.history, battery, config, this, storage, inverterMonitor);
             registerChargingRoutes(app, storage);
         }
         this.chargingModules = {
@@ -179,6 +182,7 @@ class BMS {
         this.battery.close();
         this.inverter.close();
         this.canbusInverter.close();
+        this.inverterMonitor?.stop();
         logger.info('BMS stopped');
     }
 
@@ -300,6 +304,7 @@ class BMS {
             rs485: this.inverter.packetStats.getStatsAndReset(),
             shunt: this.battery.shunt.packetStats.getStatsAndReset(),
             canbus: this.canbusInverter.packetStats.getStatsAndReset(),
+            inverter: this.inverterMonitor?.getAveragePowerFlowAndReset(),
         });
     }
 }

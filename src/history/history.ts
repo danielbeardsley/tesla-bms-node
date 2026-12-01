@@ -1,5 +1,9 @@
 import { type ChargeParameters } from '../bms/charging/charging-module';
 import { type ChargeInfo } from '../inverter/commands/get-charge-discharge-info';
+import { PowerFlowKeys, type InverterPowerFlow } from '../inverter/luxpower/inverter-values';
+
+// Missing inverter samples are stored as null so graphs show a gap
+type InverterColumns = { [K in keyof InverterPowerFlow]: (number | null)[] };
 
 export type HistoryColumns = {
    stateOfCharge: number[];
@@ -26,6 +30,7 @@ export type HistoryColumns = {
       total: number[];
       bad: number[];
    };
+   inverter: InverterColumns;
 }
 
 type HistoryRecord = {
@@ -53,6 +58,8 @@ type HistoryRecord = {
       total: number;
       bad: number;
    };
+   // Averaged since the last record; undefined if no inverter readings
+   inverter?: InverterPowerFlow;
 }
 
 type SnapshotData = {
@@ -98,6 +105,7 @@ export class History {
             total: empty(),
             bad: empty(),
          },
+         inverter: mapPowerFlow(() => new Array(samplesToKeep).fill(null)),
       };
       this.snapshotState = {};
       this.index = 0;
@@ -123,6 +131,9 @@ export class History {
       this.values.shunt.bad[this.index] = values.shunt.bad;
       this.values.canbus.total[this.index] = values.canbus.total;
       this.values.canbus.bad[this.index] = values.canbus.bad;
+      for (const key of PowerFlowKeys) {
+         this.values.inverter[key][this.index] = values.inverter?.[key] ?? null;
+      }
       this.index = (this.index + 1) % this.samplesToKeep;
    }
 
@@ -157,11 +168,12 @@ export class History {
             total: this.linearize(this.values.canbus.total, count),
             bad: this.linearize(this.values.canbus.bad, count),
          },
+         inverter: mapPowerFlow(key => this.linearize(this.values.inverter[key], count)),
       };
       return values;
    }
 
-   private linearize(arr: number[], count?: number) {
+   private linearize<T>(arr: T[], count?: number) {
       const beforeIndexStart = count ? Math.max(0, this.index - count) : 0;
       const leftHalf = arr.slice(beforeIndexStart, this.index);
       if (this.samplesCollected < this.samplesToKeep) {
@@ -170,4 +182,10 @@ export class History {
       const afterIndexStart = count ? this.index + this.samplesToKeep - count : this.index;
       return arr.slice(Math.max(0, afterIndexStart)).concat(leftHalf);
    }
+}
+
+function mapPowerFlow<T>(fn: (key: keyof InverterPowerFlow) => T): { [K in keyof InverterPowerFlow]: T } {
+   return Object.fromEntries(PowerFlowKeys.map(key => [key, fn(key)])) as {
+      [K in keyof InverterPowerFlow]: T;
+   };
 }

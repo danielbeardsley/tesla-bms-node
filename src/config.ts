@@ -109,6 +109,15 @@ const ConfigSchema = z.object({
          baudRate: z.number().int().min(1),
          transmitIntervalMs: z.number().int().min(100).max(10000),
       }),
+      // EG4 / Luxpower WiFi dongle, polled over TCP for inverter readings
+      // (read-only). Omit to disable.
+      dongle: z.optional(z.object({
+         host: z.string().min(1),
+         port: z.number().int().min(1).max(65535),
+         // The dongle answers a request every ~250ms and a poll is 3
+         // requests, so don't go much below 1s.
+         pollIntervalMs: z.number().int().min(1000),
+      })),
    }),
 });
 
