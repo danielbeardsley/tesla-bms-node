@@ -8,6 +8,8 @@ export default defineConfig({
       '**/node_modules/*',
        '**/notyet/*',
        'dist/*',
+       // Agent worktrees are full checkouts; their tests would run too
+       '.claude/**',
     ],
   },
 });
