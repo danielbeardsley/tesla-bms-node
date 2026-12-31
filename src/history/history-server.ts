@@ -1,5 +1,5 @@
 import { Config } from "../config";
-import { History } from "./history";
+import { History, type HistoryRange } from "./history";
 import { Request, Response, Application } from 'express';
 import { BatteryI } from "../battery/battery";
 import { BMS } from "../bms/bms";
@@ -27,8 +27,16 @@ export class HistoryServer {
 
    private init(app: Application) {
       app.get('/history', (req: Request, res: Response) => {
-         const limit = parseInt(String(req.query.limit));
-         const values = this.history.getValues(limit || undefined);
+         const query = parseHistoryQuery(req.query);
+         if ('error' in query) {
+            res.status(400).json(query);
+            return;
+         }
+         const { from, to, limit } = query;
+         // Without a range, limit means "the most recent N samples"
+         const values = from === undefined && to === undefined
+            ? this.history.getValues(limit)
+            : this.history.getRange({ from, to, limit });
          res.json(values);
       });
       app.get('/current', (req: Request, res: Response) => {
@@ -78,4 +86,23 @@ export class HistoryServer {
       const port = this.config.history.httpPort;
       return ip && port ? `http://${ip}:${port}` : undefined;
    }
+}
+
+/**
+ * Reads `from`, `to` (ms since the epoch, or any date string Date.parse
+ * accepts) and `limit` from a /history query string.
+ */
+export function parseHistoryQuery(query: Request['query']): HistoryRange | { error: string } {
+   const from = parseTime(query.from);
+   const to = parseTime(query.to);
+   if (Number.isNaN(from)) return { error: `Invalid 'from': ${query.from}` };
+   if (Number.isNaN(to)) return { error: `Invalid 'to': ${query.to}` };
+   const limit = parseInt(String(query.limit));
+   return { from, to, limit: limit > 0 ? limit : undefined };
+}
+
+function parseTime(value: unknown): number | undefined {
+   if (value === undefined || value === '') return undefined;
+   const str = String(value);
+   return /^\d+$/.test(str) ? Number(str) : Date.parse(str);
 }

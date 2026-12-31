@@ -37,6 +37,16 @@ export type HistoryColumns = {
    inverter: InverterColumns;
 }
 
+export type HistoryValues = HistoryColumns & { timestamps: number[] };
+
+export type HistoryRange = {
+   // Inclusive bounds, in ms since the epoch
+   from?: number;
+   to?: number;
+   // Downsample to at most this many points
+   limit?: number;
+}
+
 type HistoryRecord = {
    stateOfCharge: number;
    batteryVolts: number;
@@ -155,7 +165,47 @@ export class History {
       this.snapshotState = data;
    }
 
-   public getValues(count?: number) {
+   /**
+    * Samples with timestamps in [from, to], downsampled to at most `limit`
+    * points by combining runs of a fixed number of consecutive samples, so
+    * evenly recorded samples give evenly spaced points. Runs stop at gaps in
+    * recording rather than blending readings from either side of one.
+    */
+   public getRange({ from = -Infinity, to = Infinity, limit }: HistoryRange): HistoryValues {
+      const all = this.getValues();
+      const indices = all.timestamps.flatMap((t, i) => (t >= from && t <= to ? [i] : []));
+      const buckets = limit && limit > 0 && indices.length > limit
+         ? bucketByCount(indices, all.timestamps, limit)
+         : indices.map(i => [i]);
+
+      const combine = <T, R>(column: T[], fn: (values: T[]) => R) =>
+         buckets.map(bucket => fn(bucket.map(i => column[i])));
+      // Packet counts are per-record (reset each tick), so they add up
+      const stats = (s: { total: number[]; bad: number[] }) => ({
+         total: combine(s.total, sum),
+         bad: combine(s.bad, sum),
+      });
+
+      return {
+         timestamps: combine(all.timestamps, ts => Math.round(mean(ts))),
+         stateOfCharge: combine(all.stateOfCharge, mean),
+         batteryVolts: combine(all.batteryVolts, mean),
+         batteryAmps: combine(all.batteryAmps, mean),
+         batteryWatts: combine(all.batteryWatts, mean),
+         batteryCellVoltsMin: combine(all.batteryCellVoltsMin, values => Math.min(...values)),
+         batteryCellVoltsMax: combine(all.batteryCellVoltsMax, values => Math.max(...values)),
+         batteryTempMin: combine(all.batteryTempMin, values => Math.min(...values)),
+         batteryTempMax: combine(all.batteryTempMax, values => Math.max(...values)),
+         tesla: stats(all.tesla),
+         rs485: stats(all.rs485),
+         shunt: stats(all.shunt),
+         canbus: stats(all.canbus),
+         dongle: stats(all.dongle),
+         inverter: mapPowerFlow(key => combine(all.inverter[key], nullableMean)),
+      };
+   }
+
+   public getValues(count?: number): HistoryValues {
       const values = {
          timestamps: this.linearize(this.timestamps, count),
          stateOfCharge: this.linearize(this.values.stateOfCharge, count),
@@ -200,6 +250,57 @@ export class History {
       const afterIndexStart = count ? this.index + this.samplesToKeep - count : this.index;
       return arr.slice(Math.max(0, afterIndexStart)).concat(leftHalf);
    }
+}
+
+// A step this many times the usual sample spacing is a gap in recording
+const GAP_FACTOR = 3;
+
+/**
+ * Groups chronologically ordered sample indices into at most `limit` runs of
+ * `ceil(n / limit)` consecutive samples, starting a new run at each gap in
+ * recording. The run before a gap may be short; if that pushes the count past
+ * `limit`, runs grow until they fit.
+ */
+function bucketByCount(indices: number[], timestamps: number[], limit: number): number[][] {
+   const times = indices.map(i => timestamps[i]);
+   const isGap = gapDetector(times);
+   for (let size = Math.ceil(indices.length / limit); size <= indices.length; size++) {
+      const buckets = groupRuns(indices, size, isGap);
+      if (buckets.length <= limit) return buckets;
+   }
+   // More gaps than points allowed: group straight across them
+   return groupRuns(indices, Math.ceil(indices.length / limit), () => false);
+}
+
+function groupRuns(indices: number[], size: number, isGap: (pos: number) => boolean): number[][] {
+   const runs: number[][] = [];
+   let run: number[] = [];
+   indices.forEach((index, pos) => {
+      if (run.length === size || (run.length > 0 && isGap(pos))) {
+         runs.push(run);
+         run = [];
+      }
+      run.push(index);
+   });
+   if (run.length) runs.push(run);
+   return runs;
+}
+
+/** Whether the step into position `pos` is much longer than the median step. */
+function gapDetector(times: number[]): (pos: number) => boolean {
+   const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+   const threshold = (steps[Math.floor(steps.length / 2)] ?? 0) * GAP_FACTOR;
+   return pos => pos > 0 && times[pos] - times[pos - 1] > threshold;
+}
+
+const round = (x: number) => Number(x.toFixed(3));
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const mean = (values: number[]) => round(sum(values) / values.length);
+
+// Missing inverter samples are null; average the rest, null if all missing
+function nullableMean(values: (number | null)[]): number | null {
+   const present = values.filter((v): v is number => v !== null);
+   return present.length ? mean(present) : null;
 }
 
 function mapPowerFlow<T>(fn: (key: keyof InverterPowerFlow) => T): { [K in keyof InverterPowerFlow]: T } {
