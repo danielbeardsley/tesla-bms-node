@@ -7,6 +7,9 @@ import { StorageInterface } from "../storage";
 import { localIpAddress } from "../utils";
 import type { InverterMonitorI } from "../inverter/luxpower/dongle-client";
 
+// Most history points a request can get, so none can copy the whole history
+export const MAX_HISTORY_POINTS = 2000;
+
 export class HistoryServer {
    private history: History;
    private battery: BatteryI;
@@ -40,7 +43,7 @@ export class HistoryServer {
          res.json(values);
       });
       app.get('/current', (req: Request, res: Response) => {
-         const historyLimit = parseInt(String(req.query.history)) || 30;
+         const historyLimit = parseLimit(req.query.history, 30);
          const response = {
             cellVoltageRange: this.battery.getCellVoltageRange(),
             tempRange: this.battery.getTemperatureRange(),
@@ -90,15 +93,21 @@ export class HistoryServer {
 
 /**
  * Reads `from`, `to` (ms since the epoch, or any date string Date.parse
- * accepts) and `limit` from a /history query string.
+ * accepts) and `limit` from a /history query string. `limit` defaults to, and
+ * can't exceed, MAX_HISTORY_POINTS.
  */
 export function parseHistoryQuery(query: Request['query']): HistoryRange | { error: string } {
    const from = parseTime(query.from);
    const to = parseTime(query.to);
    if (Number.isNaN(from)) return { error: `Invalid 'from': ${query.from}` };
    if (Number.isNaN(to)) return { error: `Invalid 'to': ${query.to}` };
-   const limit = parseInt(String(query.limit));
-   return { from, to, limit: limit > 0 ? limit : undefined };
+   return { from, to, limit: parseLimit(query.limit) };
+}
+
+/** A sample count from a query string, at most MAX_HISTORY_POINTS */
+export function parseLimit(value: unknown, fallback = MAX_HISTORY_POINTS): number {
+   const limit = parseInt(String(value));
+   return limit > 0 ? Math.min(limit, MAX_HISTORY_POINTS) : fallback;
 }
 
 function parseTime(value: unknown): number | undefined {

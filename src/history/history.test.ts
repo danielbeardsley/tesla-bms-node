@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { History } from './history';
-import { parseHistoryQuery } from './history-server';
+import { MAX_HISTORY_POINTS, parseHistoryQuery, parseLimit } from './history-server';
 
 describe('History module', () => {
    it('Should take in samples and return them in the same order', () => {
@@ -180,6 +180,20 @@ describe('History.getRange', () => {
    });
 });
 
+describe('parseLimit', () => {
+   it('Should cap large limits', () => {
+      expect(parseLimit('50', 30)).toBe(50);
+      expect(parseLimit('1000000', 30)).toBe(MAX_HISTORY_POINTS);
+   });
+
+   it('Should use the fallback for missing or invalid limits', () => {
+      for (const value of [undefined, '', 'abc', '0', '-5']) {
+         expect(parseLimit(value, 30)).toBe(30);
+      }
+      expect(parseLimit(undefined)).toBe(MAX_HISTORY_POINTS);
+   });
+});
+
 describe('parseHistoryQuery', () => {
    it('Should read epoch millis and date strings', () => {
       expect(parseHistoryQuery({ from: '1000', to: '2026-01-01T00:00:00Z', limit: '50' })).toEqual({
@@ -189,9 +203,12 @@ describe('parseHistoryQuery', () => {
       });
    });
 
-   it('Should leave missing values undefined and ignore a bad limit', () => {
-      expect(parseHistoryQuery({ limit: '0' })).toEqual({ from: undefined, to: undefined, limit: undefined });
-      expect(parseHistoryQuery({ limit: 'abc' })).toEqual({ from: undefined, to: undefined, limit: undefined });
+   it('Should leave a missing range undefined and cap the limit', () => {
+      const capped = { from: undefined, to: undefined, limit: MAX_HISTORY_POINTS };
+      expect(parseHistoryQuery({})).toEqual(capped);
+      expect(parseHistoryQuery({ limit: '0' })).toEqual(capped);
+      expect(parseHistoryQuery({ limit: 'abc' })).toEqual(capped);
+      expect(parseHistoryQuery({ limit: '1000000' })).toEqual(capped);
    });
 
    it('Should reject unparseable dates', () => {
