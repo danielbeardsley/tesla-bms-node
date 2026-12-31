@@ -159,6 +159,25 @@ describe('History.getRange', () => {
       expect(values.timestamps).toEqual([6, 8]);
       expect(values.batteryVolts).toEqual([6.5, 8.5]);
    });
+
+   it('Should combine very long runs with exact timestamps', () => {
+      const count = 200_000;
+      const start = Date.UTC(2026, 0, 1);
+      const history = new History(count);
+      for (let i = 0; i < count; i++) history.add(start + i * 1000, sampleRecord(i));
+      const values = history.getRange({ limit: 1 });
+      expect(values.timestamps).toEqual([start + (count - 1) * 500]);
+      expect(values.batteryCellVoltsMin).toEqual([2]);
+      expect(values.batteryCellVoltsMax).toEqual([count + 2]);
+   });
+
+   it('Should return empty columns when nothing is in range', () => {
+      const history = new History(5);
+      expect(history.getRange({ limit: 2 }).timestamps).toEqual([]);
+      addSamples(history, 5);
+      expect(history.getRange({ from: 100, limit: 2 }).timestamps).toEqual([]);
+      expect(history.getRange({ from: 3, to: 1 }).batteryVolts).toEqual([]);
+   });
 });
 
 describe('parseHistoryQuery', () => {
