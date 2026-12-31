@@ -91,6 +91,12 @@ const SECTIONS: Section[] = [
       { label: "Resume Discharge At %", path: "bms.chargingStrategy.latterby.highCapacity.resumeDischargeAtPct", type: "number" },
     ],
   },
+  {
+    title: "History",
+    fields: [
+      { label: "Samples To Keep", path: "history.samplesToKeep", requiresRestart: true },
+    ],
+  },
 ];
 
 function getByPath(obj: Record<string, unknown>, path: string): unknown {

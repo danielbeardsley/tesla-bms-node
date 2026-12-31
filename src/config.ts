@@ -95,7 +95,9 @@ const ConfigSchema = z.object({
       }),
    }),
    history: z.object({
-      samplesToKeep: z.number().int().min(1),
+      // Allocated at startup, at about 200 bytes per sample. Capped so a typo
+      // can't use up all the memory and stop the BMS from starting.
+      samplesToKeep: z.number().int().min(1).max(500_000),
       httpPort: z.number().int().min(0).max(65535).optional(),
    }),
    inverter: z.object({
