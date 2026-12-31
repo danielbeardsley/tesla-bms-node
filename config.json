@@ -87,7 +87,7 @@
       }
    },
    "history": {
-      "samplesToKeep": 1000,
+      "samplesToKeep": 100000,
       "httpPort": 8080
    },
    "inverter": {

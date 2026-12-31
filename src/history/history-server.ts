@@ -1,11 +1,14 @@
 import { Config } from "../config";
-import { History } from "./history";
+import { History, type HistoryRange } from "./history";
 import { Request, Response, Application } from 'express';
 import { BatteryI } from "../battery/battery";
 import { BMS } from "../bms/bms";
 import { StorageInterface } from "../storage";
 import { localIpAddress } from "../utils";
 import type { InverterMonitorI } from "../inverter/luxpower/dongle-client";
+
+// Most history points a request can get, so none can copy the whole history
+export const MAX_HISTORY_POINTS = 2000;
 
 export class HistoryServer {
    private history: History;
@@ -27,12 +30,20 @@ export class HistoryServer {
 
    private init(app: Application) {
       app.get('/history', (req: Request, res: Response) => {
-         const limit = parseInt(String(req.query.limit));
-         const values = this.history.getValues(limit || undefined);
+         const query = parseHistoryQuery(req.query);
+         if ('error' in query) {
+            res.status(400).json(query);
+            return;
+         }
+         const { from, to, limit } = query;
+         // Without a range, limit means "the most recent N samples"
+         const values = from === undefined && to === undefined
+            ? this.history.getValues(limit)
+            : this.history.getRange({ from, to, limit });
          res.json(values);
       });
       app.get('/current', (req: Request, res: Response) => {
-         const historyLimit = parseInt(String(req.query.history)) || 30;
+         const historyLimit = parseLimit(req.query.history, 30);
          const response = {
             cellVoltageRange: this.battery.getCellVoltageRange(),
             tempRange: this.battery.getTemperatureRange(),
@@ -80,4 +91,29 @@ export class HistoryServer {
       const port = this.config.history.httpPort;
       return ip && port ? `http://${ip}:${port}` : undefined;
    }
+}
+
+/**
+ * Reads `from`, `to` (ms since the epoch, or any date string Date.parse
+ * accepts) and `limit` from a /history query string. `limit` defaults to, and
+ * can't exceed, MAX_HISTORY_POINTS.
+ */
+export function parseHistoryQuery(query: Request['query']): HistoryRange | { error: string } {
+   const from = parseTime(query.from);
+   const to = parseTime(query.to);
+   if (Number.isNaN(from)) return { error: `Invalid 'from': ${query.from}` };
+   if (Number.isNaN(to)) return { error: `Invalid 'to': ${query.to}` };
+   return { from, to, limit: parseLimit(query.limit) };
+}
+
+/** A sample count from a query string, at most MAX_HISTORY_POINTS */
+export function parseLimit(value: unknown, fallback = MAX_HISTORY_POINTS): number {
+   const limit = parseInt(String(value));
+   return limit > 0 ? Math.min(limit, MAX_HISTORY_POINTS) : fallback;
+}
+
+function parseTime(value: unknown): number | undefined {
+   if (value === undefined || value === '') return undefined;
+   const str = String(value);
+   return /^\d+$/.test(str) ? Number(str) : Date.parse(str);
 }
