@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "preact/hooks";
 import { ConfigField } from "./ConfigField";
-import { ConfigChangelog } from "./ConfigChangelog";
+import { ConfigChangelog, type ChangeEntry } from "./ConfigChangelog";
 
 type FieldType = "number" | "string" | "boolean";
 
@@ -132,13 +132,22 @@ function buildPatch(path: string, value: string | number | boolean): Record<stri
 export function ConfigEdit() {
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [changelogKey, setChangelogKey] = useState(0);
+  // Newest first
+  const [changes, setChanges] = useState<ChangeEntry[]>([]);
+
+  const loadChanges = useCallback(() => {
+    fetch("/config/changelog")
+      .then((r) => r.json())
+      .then((data: ChangeEntry[]) => setChanges(data.reverse()))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetch("/config")
       .then((r) => r.json())
       .then(setConfig)
       .catch((e) => setLoadError(String(e)));
+    loadChanges();
   }, []);
 
   const handleSave = useCallback(async (path: string, value: string | number | boolean): Promise<string | null> => {
@@ -160,7 +169,7 @@ export function ConfigEdit() {
     }
     const updated = await res.json();
     setConfig(updated);
-    setChangelogKey((k) => k + 1);
+    loadChanges();
     return null;
   }, []);
 
@@ -189,6 +198,7 @@ export function ConfigEdit() {
                       value={val as string | number | boolean | undefined}
                       type={field.type}
                       unit={field.unit}
+                      changes={changes.filter((change) => change.path === field.path)}
                       onSave={handleSave}
                       requiresRestart={field.requiresRestart}
                     />
@@ -199,7 +209,7 @@ export function ConfigEdit() {
           ))}
         </section>
       ))}
-      <ConfigChangelog refreshKey={changelogKey} />
+      <ConfigChangelog entries={changes} />
     </>
   );
 }

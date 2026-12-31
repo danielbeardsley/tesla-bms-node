@@ -1,6 +1,4 @@
-import { useState, useEffect } from "preact/hooks";
-
-interface ChangeEntry {
+export interface ChangeEntry {
   timestamp: string;
   path: string;
   oldValue: unknown;
@@ -8,10 +6,11 @@ interface ChangeEntry {
 }
 
 interface ConfigChangelogProps {
-  refreshKey: number;
+  // Newest first
+  entries: ChangeEntry[];
 }
 
-function formatValue(v: unknown): string {
+export function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "object") return JSON.stringify(v);
   return String(v);
@@ -27,16 +26,7 @@ function breakableAtDots(path: string) {
   return path.split(".").map((key, i) => (i === 0 ? key : <>.<wbr />{key}</>));
 }
 
-export function ConfigChangelog({ refreshKey }: ConfigChangelogProps) {
-  const [entries, setEntries] = useState<ChangeEntry[]>([]);
-
-  useEffect(() => {
-    fetch("/config/changelog")
-      .then((r) => r.json())
-      .then((data: ChangeEntry[]) => setEntries(data.reverse()))
-      .catch(() => {});
-  }, [refreshKey]);
-
+export function ConfigChangelog({ entries }: ConfigChangelogProps) {
   return (
     <section>
       <h2>Change Log</h2>

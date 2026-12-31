@@ -76,6 +76,7 @@ h2 {
 
 /* One setting */
 .field {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 160px 76px;
   align-items: center;
@@ -182,6 +183,48 @@ h2 {
   margin: 6px 0 0;
   color: var(--error);
   font-size: 14px;
+}
+
+/* Past changes to a field, shown while it's focused. Overlays the rows below so
+   nothing moves, and lets clicks through to them. */
+.field-changes {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  top: calc(100% - 4px);
+  right: 16px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.field:focus-within .field-changes {
+  display: block;
+}
+
+.field-changes ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.field-changes li {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 2px 0;
+}
+
+.field-changes b {
+  color: var(--text);
 }
 
 .message {

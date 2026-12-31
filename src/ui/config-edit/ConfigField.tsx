@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect } from "preact/hooks";
+import { formatValue, type ChangeEntry } from "./ConfigChangelog";
 
 type FieldType = "number" | "string" | "boolean";
+
+const MAX_CHANGES_SHOWN = 5;
 
 interface ConfigFieldProps {
   label: string;
@@ -10,6 +13,8 @@ interface ConfigFieldProps {
   // inferred from the value at runtime.
   type?: FieldType;
   unit?: string;
+  // Past changes to this field, newest first
+  changes: ChangeEntry[];
   onSave: (path: string, value: string | number | boolean) => Promise<string | null>;
   requiresRestart?: boolean;
 }
@@ -18,7 +23,11 @@ function asString(v: string | number | boolean | undefined): string {
   return v === undefined ? "" : String(v);
 }
 
-export function ConfigField({ label, path, value, type, unit, onSave, requiresRestart }: ConfigFieldProps) {
+function formatShortTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export function ConfigField({ label, path, value, type, unit, changes, onSave, requiresRestart }: ConfigFieldProps) {
   const fieldType: FieldType = type ?? (typeof value as FieldType);
   const [localValue, setLocalValue] = useState(asString(value));
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -77,6 +86,7 @@ export function ConfigField({ label, path, value, type, unit, onSave, requiresRe
         {fieldType === "boolean" ? (
           <select
             id={path}
+            aria-describedby={`${path}-changes`}
             value={localValue}
             onChange={(e) => setLocalValue((e.target as HTMLSelectElement).value)}
           >
@@ -86,6 +96,7 @@ export function ConfigField({ label, path, value, type, unit, onSave, requiresRe
         ) : (
           <input
             id={path}
+            aria-describedby={`${path}-changes`}
             type={fieldType === "number" ? "number" : "text"}
             value={localValue}
             onInput={(e) => setLocalValue((e.target as HTMLInputElement).value)}
@@ -104,6 +115,25 @@ export function ConfigField({ label, path, value, type, unit, onSave, requiresRe
         )}
       </div>
       {status === "error" && isDirty && <p class="field-error" role="alert">{errorMsg}</p>}
+      <div id={`${path}-changes`} class="field-changes">
+        {changes.length === 0 ? (
+          "No changes recorded"
+        ) : (
+          <>
+            <strong>Recent changes</strong>
+            <ul>
+              {changes.slice(0, MAX_CHANGES_SHOWN).map((change, i) => (
+                <li key={i}>
+                  <span>
+                    {formatValue(change.oldValue)} → <b>{formatValue(change.newValue)}</b> {unit}
+                  </span>
+                  <time dateTime={change.timestamp}>{formatShortTime(change.timestamp)}</time>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </form>
   );
 }
