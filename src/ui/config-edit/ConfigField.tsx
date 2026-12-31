@@ -9,6 +9,7 @@ interface ConfigFieldProps {
   // Explicit type hint. Required when value can be undefined; otherwise
   // inferred from the value at runtime.
   type?: FieldType;
+  unit?: string;
   onSave: (path: string, value: string | number | boolean) => Promise<string | null>;
   requiresRestart?: boolean;
 }
@@ -17,7 +18,7 @@ function asString(v: string | number | boolean | undefined): string {
   return v === undefined ? "" : String(v);
 }
 
-export function ConfigField({ label, path, value, type, onSave, requiresRestart }: ConfigFieldProps) {
+export function ConfigField({ label, path, value, type, unit, onSave, requiresRestart }: ConfigFieldProps) {
   const fieldType: FieldType = type ?? (typeof value as FieldType);
   const [localValue, setLocalValue] = useState(asString(value));
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -31,7 +32,9 @@ export function ConfigField({ label, path, value, type, onSave, requiresRestart 
 
   const isDirty = localValue !== asString(value);
 
-  async function handleSave() {
+  async function handleSave(e: Event) {
+    e.preventDefault();
+    if (!isDirty || status === "saving") return;
     setStatus("saving");
     let parsed: string | number | boolean;
     if (fieldType === "number") {
@@ -65,38 +68,42 @@ export function ConfigField({ label, path, value, type, onSave, requiresRestart 
   }
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
-      <label style={{ minWidth: "220px", fontSize: "14px" }}>
+    <form class={isDirty ? "field edited" : "field"} onSubmit={handleSave} noValidate>
+      <label for={path}>
         {label}
-        {requiresRestart && <span style={{ color: "#999", fontSize: "11px" }}> (restart)</span>}
+        {requiresRestart && <span class="field-note">Takes effect after a restart</span>}
       </label>
-      {fieldType === "boolean" ? (
-        <select
-          value={localValue}
-          onChange={(e) => setLocalValue((e.target as HTMLSelectElement).value)}
-          style={{ padding: "4px" }}
-        >
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : (
-        <input
-          type={fieldType === "number" ? "number" : "text"}
-          value={localValue}
-          onInput={(e) => setLocalValue((e.target as HTMLInputElement).value)}
-          step={fieldType === "number" ? "any" : undefined}
-          style={{ padding: "4px 6px", width: fieldType === "number" ? "120px" : "300px" }}
-        />
-      )}
-      <button
-        onClick={handleSave}
-        disabled={!isDirty || status === "saving"}
-        style={{ padding: "4px 12px", opacity: isDirty ? 1 : 0.4 }}
-      >
-        {status === "saving" ? "..." : "Save"}
-      </button>
-      {status === "saved" && <span style={{ color: "green", fontSize: "12px" }}>Saved</span>}
-      {status === "error" && <span style={{ color: "red", fontSize: "12px" }}>{errorMsg}</span>}
-    </div>
+      <div class="control">
+        {fieldType === "boolean" ? (
+          <select
+            id={path}
+            value={localValue}
+            onChange={(e) => setLocalValue((e.target as HTMLSelectElement).value)}
+          >
+            <option value="true">true</option>
+            <option value="false">false</option>
+          </select>
+        ) : (
+          <input
+            id={path}
+            type={fieldType === "number" ? "number" : "text"}
+            value={localValue}
+            onInput={(e) => setLocalValue((e.target as HTMLInputElement).value)}
+            step={fieldType === "number" ? "any" : undefined}
+          />
+        )}
+        {unit && <span class="unit">{unit}</span>}
+      </div>
+      <div aria-live="polite">
+        {isDirty ? (
+          <button type="submit" disabled={status === "saving"}>
+            {status === "saving" ? "..." : "Save"}
+          </button>
+        ) : (
+          status === "saved" && <span class="saved">Saved</span>
+        )}
+      </div>
+      {status === "error" && isDirty && <p class="field-error" role="alert">{errorMsg}</p>}
+    </form>
   );
 }

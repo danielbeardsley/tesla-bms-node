@@ -1,0 +1,291 @@
+:root {
+  color-scheme: light dark;
+
+  --page: light-dark(#eef1ef, #111614);
+  --panel: light-dark(#ffffff, #1a211e);
+  --field: light-dark(#f6f8f7, #111614);
+  --line: light-dark(#dde3e0, #2a3430);
+  --field-line: light-dark(#84918b, #64736c);
+  --text: light-dark(#17201c, #e4ebe7);
+  --muted: light-dark(#5a6862, #96a59e);
+  --accent: light-dark(#0b6b4f, #5fd0a5);
+  --on-accent: light-dark(#ffffff, #0c1a14);
+  --edited: light-dark(#a35c00, #f0b454);
+  --edited-bg: light-dark(#fff6e5, #2b2314);
+  --error: light-dark(#b3261e, #ff9b90);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 15px/1.45 system-ui, sans-serif;
+}
+
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 40px 24px 80px;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  margin: 48px 0 16px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Section: name on the left, its fields in a panel on the right */
+.section {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 24px;
+  margin-bottom: 16px;
+}
+
+.section h3 {
+  padding-top: 18px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* One setting */
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 76px;
+  align-items: center;
+  column-gap: 12px;
+  padding: 9px 16px;
+}
+
+.field + .field {
+  border-top: 1px solid var(--line);
+}
+
+.field-note {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  background: var(--field);
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+}
+
+.control:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.control input,
+.control select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.control option {
+  background: var(--panel);
+}
+
+.control input[type="number"] {
+  appearance: textfield;
+  text-align: right;
+}
+
+.control input::-webkit-inner-spin-button,
+.control input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.unit {
+  padding-right: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.field.edited .control {
+  background: var(--edited-bg);
+  border-color: var(--edited);
+}
+
+.field button {
+  width: 100%;
+  height: 36px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.field button:hover {
+  filter: brightness(1.1);
+}
+
+.field button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.field button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.saved {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.field-error {
+  grid-column: 1 / -1;
+  margin: 6px 0 0;
+  color: var(--error);
+  font-size: 14px;
+}
+
+.message {
+  margin: 32px 0;
+  color: var(--muted);
+}
+
+.message.failed {
+  color: var(--error);
+}
+
+/* Change log */
+.changelog {
+  max-height: 440px;
+  overflow: auto;
+}
+
+.changelog .message {
+  margin: 0;
+  padding: 16px;
+}
+
+.changelog table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.changelog th,
+.changelog td {
+  padding: 9px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.changelog th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  box-shadow: inset 0 -1px var(--line);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.changelog tbody tr + tr td {
+  border-top: 1px solid var(--line);
+}
+
+.changelog .time {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.changelog code {
+  font: 13px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.changelog .old {
+  color: var(--muted);
+}
+
+.changelog .new {
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 24px 16px 56px;
+  }
+
+  h2 {
+    margin-top: 36px;
+  }
+
+  .section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+
+  .section h3 {
+    padding-top: 0;
+  }
+
+  .field {
+    grid-template-columns: minmax(0, 1fr) 104px 60px;
+    column-gap: 8px;
+    padding: 9px 12px;
+  }
+
+  /* 16px stops iOS zooming in when a field is focused */
+  .control input,
+  .control select {
+    font-size: 16px;
+  }
+
+  .changelog th,
+  .changelog td {
+    padding: 9px 10px;
+  }
+
+  .changelog .time {
+    white-space: normal;
+  }
+}

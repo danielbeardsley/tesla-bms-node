@@ -22,6 +22,11 @@ function formatTime(iso: string): string {
   return d.toLocaleString();
 }
 
+/** Lets a long config path wrap after its dots instead of mid-word */
+function breakableAtDots(path: string) {
+  return path.split(".").map((key, i) => (i === 0 ? key : <>.<wbr />{key}</>));
+}
+
 export function ConfigChangelog({ refreshKey }: ConfigChangelogProps) {
   const [entries, setEntries] = useState<ChangeEntry[]>([]);
 
@@ -32,41 +37,35 @@ export function ConfigChangelog({ refreshKey }: ConfigChangelogProps) {
       .catch(() => {});
   }, [refreshKey]);
 
-  if (entries.length === 0) {
-    return (
-      <fieldset style={{ marginBottom: "16px", padding: "12px" }}>
-        <legend style={{ fontWeight: "bold", fontSize: "15px" }}>Change Log</legend>
-        <div style={{ color: "#999", fontSize: "13px" }}>No changes recorded yet.</div>
-      </fieldset>
-    );
-  }
-
   return (
-    <fieldset style={{ marginBottom: "16px", padding: "12px" }}>
-      <legend style={{ fontWeight: "bold", fontSize: "15px" }}>Change Log</legend>
-      <table style={{ borderCollapse: "collapse", width: "100%", fontSize: "13px" }}>
-        <thead>
-          <tr>
-            <th style={thStyle}>Time</th>
-            <th style={thStyle}>Field</th>
-            <th style={thStyle}>Old</th>
-            <th style={thStyle}>New</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e, i) => (
-            <tr key={i}>
-              <td style={tdStyle}>{formatTime(e.timestamp)}</td>
-              <td style={tdStyle}><code>{e.path}</code></td>
-              <td style={tdStyle}>{formatValue(e.oldValue)}</td>
-              <td style={tdStyle}>{formatValue(e.newValue)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </fieldset>
+    <section>
+      <h2>Change Log</h2>
+      <div class="panel changelog" tabIndex={0} role="region" aria-label="Change Log">
+        {entries.length === 0 ? (
+          <p class="message">No changes recorded yet.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Field</th>
+                <th>Old</th>
+                <th>New</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((e, i) => (
+                <tr key={i}>
+                  <td class="time">{formatTime(e.timestamp)}</td>
+                  <td><code>{breakableAtDots(e.path)}</code></td>
+                  <td class="old">{formatValue(e.oldValue)}</td>
+                  <td class="new">{formatValue(e.newValue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </section>
   );
 }
-
-const thStyle = { textAlign: "left" as const, borderBottom: "1px solid #ccc", padding: "4px 8px" };
-const tdStyle = { borderBottom: "1px solid #eee", padding: "4px 8px" };
