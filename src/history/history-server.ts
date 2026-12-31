@@ -47,6 +47,8 @@ export class HistoryServer {
                balancing: module.balancing,
             })),
             modulesInSeries: this.config.battery.modulesInSeries,
+            // Seconds since this process started
+            uptimeS: Math.round(process.uptime()),
             timeSinceInverterComms: Math.round(this.bms.getTimeSinceInverterComms()),
             serialConnected: this.bms.getSerialConnected(),
             downtime: {

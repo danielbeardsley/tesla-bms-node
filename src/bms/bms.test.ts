@@ -214,6 +214,26 @@ describe('BMS History', () => {
         server.close();
     });
 
+    it('Should expose app uptime in whole seconds in /current', async () => {
+        const config = getTestConfig();
+        const port = config.history.httpPort = 8092;
+        const battery = new FakeBattery();
+        const app = createApp();
+        const server = app.listen(port);
+        const uptime = vi.spyOn(process, 'uptime').mockReturnValue(3723.6);
+        const bms = new BMS(battery, getInverter(), getCanbusInverter(battery), config, fakeStorage(), app);
+        try {
+            await bms.init();
+            const result = await fetch(`http://127.0.0.1:${port}/current`);
+            const current = await result.json() as { uptimeS: number };
+            expect(current.uptimeS).toBe(3724);
+        } finally {
+            uptime.mockRestore();
+            bms.stop();
+            server.close();
+        }
+    });
+
     it('Should serve history recordings', async () => {
         const config = getTestConfig();
         const port = config.history.httpPort = 8089;
@@ -267,6 +287,7 @@ describe('BMS History', () => {
         expect(serialConnected).not.toHaveProperty('dongle');
         expect(downtime).not.toHaveProperty('dongle');
         (current as ({timeSinceInverterComms: number|null})).timeSinceInverterComms = null; // we don't test this
+        (current as ({uptimeS: number|null})).uptimeS = null; // tested separately
         (current as ({serialConnected: object|null})).serialConnected = null; // we don't test this
         (current as ({downtime: object|null})).downtime = null; // we don't test this
         (current as ({history: object|null})).history = null; // we don't test this
@@ -301,6 +322,7 @@ describe('BMS History', () => {
             ],
             stateOfCharge: 0,
             modulesInSeries: [[0,1]],
+            uptimeS: null,
             timeSinceInverterComms: null,
             serialConnected: null,
             storage: {
