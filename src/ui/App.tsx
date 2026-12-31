@@ -2,9 +2,9 @@ import { ConfigEdit } from "./config-edit/ConfigEdit";
 
 export function App() {
   return (
-    <div>
+    <main class="page">
       <h1>BMS Configuration</h1>
       <ConfigEdit />
-    </div>
+    </main>
   );
 }
