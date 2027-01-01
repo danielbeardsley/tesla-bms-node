@@ -73,7 +73,8 @@ export class HistoryServer {
             history: this.history.getValues(historyLimit),
             shunt: this.battery.shunt.getAllData(),
             inverter: this.inverterMonitor?.getCurrent() ?? null,
-            storage: this.storage.get(),
+            // lastReadings is only for restarts, and old by now
+            storage: { ...this.storage.get(), lastReadings: undefined },
             localApiUrl: this.localApiUrl(),
             config: this.config,
             ...this.history.snapshotState,

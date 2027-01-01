@@ -5,6 +5,10 @@ import { ProtectedBool, StickyBool } from "../../utils";
 import { inverterLogger } from '../../logger';
 import { StorageInterface } from "../../storage";
 
+// We hover at full for hours, and each update is a write to disk. This is only
+// compared to durations in days, so it doesn't need to be exact.
+const FULL_CHARGE_UPDATE_INTERVAL_MS = 10 * 60 * 1000;
+
 /**
  * The name means nothing
  *
@@ -156,7 +160,11 @@ export class Latterby implements ChargingModule {
          this.battery.getStateOfCharge() >= 1 &&
          this.battery.getVoltage() >= this.myConfig().synchronizationVoltage;
 
-      if (isFullyCharged) {
+      const sinceLastUpdate = Date.now() - (this.storage.get().lastFullCharge || 0);
+      // Negative if the clock was set back, in which case replace it
+      const updatedRecently = sinceLastUpdate >= 0 && sinceLastUpdate < FULL_CHARGE_UPDATE_INTERVAL_MS;
+
+      if (isFullyCharged && !updatedRecently) {
          inverterLogger.info("Latterby: Battery 100% charged at %dV, updating lastFullCharge timestamp", this.battery.getVoltage());
          this.storage.update({lastFullCharge: Date.now()});
       }

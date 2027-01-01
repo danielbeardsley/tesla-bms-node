@@ -11,10 +11,12 @@ export interface Shunt {
    getSOC(): number | undefined;
    getCurrent(): number | undefined;
    getAverageCurrentAndReset(): number | undefined;
+   restoreSOC(soc: number, timestamp: number): void;
    close(): void;
    readonly isConnected: boolean;
    readonly downtime: Downtime;
    readonly packetStats: PacketStats;
+   // Resolves on the first live reading that includes the state of charge
    readonly ready: Promise<void>;
    getAllData(): Record<string, number>;
 }
@@ -34,6 +36,7 @@ export class VictronSmartShunt implements Shunt {
    private data: ShuntData = {all: {}, SOC: undefined, I: undefined};
    private parser: VEDirectParser;
    private onDataUpdate: () => void;
+   private resolveReady: () => void;
    private currentSum: number = 0;
    private currentSampleCount: number = 0;
    public readonly packetStats = new PacketStats();
@@ -54,13 +57,20 @@ export class VictronSmartShunt implements Shunt {
       this.parser.on("data", this.ingestData.bind(this));
       this.downtime = downtime;
 
-      let ready: () => void;
       this.ready = new Promise((resolve) => {
-        ready = resolve;
+        this.resolveReady = resolve;
       });
-      this.onDataUpdate = () =>{
-         ready();
-         onDataUpdate();
+      this.onDataUpdate = onDataUpdate;
+   }
+
+   /**
+    * Use a reading from before a restart until a live one arrives. It expires
+    * at the same age as a live reading would.
+    */
+   restoreSOC(soc: number, timestamp: number) {
+      if (this.lastUpdate === 0 && timestamp <= Date.now()) {
+         this.data.SOC = soc;
+         this.lastUpdate = timestamp;
       }
    }
 
@@ -81,6 +91,7 @@ export class VictronSmartShunt implements Shunt {
             this.lastUpdate = Date.now();
             this.currentSum += this.data.I;
             this.currentSampleCount++;
+            this.resolveReady();
          }
       } else {
          this.packetStats.incrementBad();
