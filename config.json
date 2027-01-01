@@ -75,7 +75,7 @@
             "resumeDischargeAtPct": 13,
             "rechargeDelaySec": 600,
             "daysBetweenSynchronizations": 40,
-            "synchronizationVoltage": 48.8,
+            "synchronizationVoltage": 48.75,
             "chargeFromGridDelayDays": 5,
             "highCapacity": {
                "stopChargeAtPct": 95,
@@ -87,7 +87,7 @@
       }
    },
    "history": {
-      "samplesToKeep": 100000,
+      "samplesToKeep": 50000,
       "httpPort": 8080
    },
    "inverter": {
