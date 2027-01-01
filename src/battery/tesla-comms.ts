@@ -9,6 +9,9 @@ export const RESET_VALUE = 0xa5;
 
 export const packetStats = new PacketStats();
 const MAX_ATTEMPTS = 5;
+// Modules reply within a few ms, but at startup we may be too busy to notice.
+// Wrongly deciding one is missing makes us renumber them all.
+const ALIVE_TIMEOUT_MS = 250;
 
 export class TeslaComms {
    private serial: SerialWrapper;
@@ -55,7 +58,7 @@ export class TeslaComms {
 
    async isModuleAlive(number: number): Promise<boolean> {
       logger.debug('Checking if module %d is alive', number);
-      return this.readBytesFromDeviceRegister(number, Registers.REG_DEV_STATUS, 1, 40)
+      return this.readBytesFromDeviceRegister(number, Registers.REG_DEV_STATUS, 1, ALIVE_TIMEOUT_MS)
          .then(() => true)
          .catch(() => false);
    }
@@ -70,6 +73,8 @@ export class TeslaComms {
       logger.silly('Reading %d bytes from module %d register %d', byteCount, device, register);
       const sendData = [device << 1, register, byteCount];
 
+      // Drop any late reply to a request that timed out
+      this.serial.flushInput();
       return this.serial.write(sendData).then(async () => {
          const data = await this.serial.readBytes(byteCount + 4, timeout);
          packetStats.incrementTotal();

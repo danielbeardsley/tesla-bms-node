@@ -193,13 +193,15 @@ describe('Latterby Charging', () => {
 
    it('Should detect full charge and report to storage', async () => {
       // Turn off the recharge delay so we can see effects immediately
+      // Old enough not to be skipped by the limit on how often we update it
+      const anHourAgo = Date.now() - 60 * 60 * 1000;
       const {latterby, latterbyConfig, battery, storage} = initialize({
          synchronizationVoltage: 49,
-      });
+      }, {lastFullCharge: anHourAgo});
       battery.voltage = 48;
 
       const chargeInfo = () => latterby.getChargeDischargeInfo();
-      let prevLastFullCharge = Number(storage.get().lastFullCharge);
+      const prevLastFullCharge = Number(storage.get().lastFullCharge);
 
       battery.stateOfCharge = 0.5;
       await sleep(10);
@@ -221,7 +223,7 @@ describe('Latterby Charging', () => {
       await sleep(10);
       chargeInfo();
       expect(storage.get().lastFullCharge).toBeGreaterThan(prevLastFullCharge);
-      prevLastFullCharge = Number(storage.get().lastFullCharge);
+      void storage.update({lastFullCharge: anHourAgo});
 
       // SOC below 100% while voltage is still at sync voltage, so shouldn't be
       // considered full, and thus lastFullCharge shouldn't be updated
@@ -232,6 +234,34 @@ describe('Latterby Charging', () => {
       expect(storage.get().lastFullCharge).toBe(prevLastFullCharge);
    });
 
+
+   it('Should update lastFullCharge at most every 10 minutes while full', async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => { vi.useRealTimers(); });
+      const start = new Date('2026-01-01T00:00:00').getTime();
+      vi.setSystemTime(start);
+      const {latterby, battery, storage} = initialize({}, {lastFullCharge: start - 24 * 60 * 60 * 1000});
+      const update = vi.spyOn(storage, 'update');
+      battery.stateOfCharge = 1;
+      battery.voltage = 49;
+
+      latterby.getChargeDischargeInfo();
+      expect(storage.get().lastFullCharge).toBe(start);
+
+      vi.setSystemTime(start + 10 * 60 * 1000 - 1);
+      latterby.getChargeDischargeInfo();
+      expect(update).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(start + 10 * 60 * 1000);
+      latterby.getChargeDischargeInfo();
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(storage.get().lastFullCharge).toBe(start + 10 * 60 * 1000);
+
+      // The clock was set back
+      vi.setSystemTime(start);
+      latterby.getChargeDischargeInfo();
+      expect(storage.get().lastFullCharge).toBe(start);
+   });
 
    it('Should use the high-capacity SOC window when active', async () => {
       const {latterby, battery} = initialize(

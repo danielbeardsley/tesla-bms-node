@@ -3,25 +3,39 @@ import { TeslaModule } from './tesla-module';
 import type { Config } from '../config';
 import { batteryLogger as logger } from '../logger';
 
+/**
+ * Returns an array indexed by module number, without checking that the modules
+ * respond.
+ */
+export function createModules(teslaComms: TeslaComms, config: Config): TeslaModule[] {
+   const modules: TeslaModule[] = [];
+   for (let moduleNumber = 1; moduleNumber <= config.battery.moduleCount; moduleNumber++) {
+      modules[moduleNumber] = new TeslaModule(teslaComms, moduleNumber);
+   }
+   return modules;
+}
+
 export async function discoverModules(teslaComms: TeslaComms, config: Config, renumberOnFailure: boolean): Promise<TeslaModule[]> {
-   const { found, missing } = await findModules(teslaComms, config);
+   await verifyModules(teslaComms, config, renumberOnFailure);
+   return createModules(teslaComms, config);
+}
+
+/**
+ * Throws if any module doesn't respond
+ */
+export async function verifyModules(teslaComms: TeslaComms, config: Config, renumberOnFailure: boolean): Promise<void> {
+   const { missing } = await findModules(teslaComms, config);
    if (missing.length > 0) {
       const missingIds = missing.join(', ');
       if (renumberOnFailure) {
          logger.error("Unable to communicate with modules: %s - trying to renumber them", missingIds);
          await teslaComms.renumberModules(config.battery.moduleCount);
-         return discoverModules(teslaComms, config, false);
+         return verifyModules(teslaComms, config, false);
       }
       const msg = `Unable to communicate with modules: ${missingIds} - giving up`;
       logger.error(msg);
       throw new Error(msg);
    }
-
-   const modules: TeslaModule[] = [];
-   for (const moduleNumber of found) {
-      modules[moduleNumber] = new TeslaModule(teslaComms, moduleNumber);
-   }
-   return modules;
 }
 
 async function findModules(teslaComms: TeslaComms, config: Config) {

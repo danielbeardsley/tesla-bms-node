@@ -23,6 +23,10 @@ export class Pylontech {
       this.serial.close();
    }
 
+   discardPendingPackets() {
+      this.serial.discardThroughLast(PLYONTECH_DELIMITER);
+   }
+
    readPacket(timeout?: number): Promise<Packet> {
       return this.serial.readTillDelimiter(PLYONTECH_DELIMITER, timeout || 0)
       .then(frame => {

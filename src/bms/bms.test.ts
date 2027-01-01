@@ -71,6 +71,94 @@ describe('BMS', () => {
         expect(responses).toEqual([]);
     });
 
+    it('Should answer the inverter before live shunt data when it has a saved state of charge', async () => {
+        const battery = new FakeBattery();
+        battery.shunt.ready = new Promise<void>(() => {});
+        const inverter = getInverter();
+        const writePacket = vi.spyOn(inverter, 'writePacket');
+        const discard = vi.spyOn(inverter, 'discardPendingPackets');
+        const bms = new BMS(battery, inverter, getCanbusInverter(battery), getTestConfig(), fakeStorage());
+        await bms.init();
+        bms.start();
+        expect(discard).toHaveBeenCalledTimes(1);
+        inverter.mockPacketFromInverter(getRequestPacket(Command.GetChargeDischargeInfo, 2));
+        await sleep(0);
+        expect(writePacket).toHaveBeenCalledTimes(1);
+        bms.stop();
+    });
+
+    it('Should wait for the shunt when there is no state of charge', async () => {
+        const battery = new FakeBattery();
+        let ready = () => {};
+        battery.shunt.ready = new Promise<void>(resolve => { ready = resolve; });
+        vi.spyOn(battery.shunt, 'getSOC').mockReturnValue(undefined as unknown as number);
+        const bms = new BMS(battery, getInverter(), getCanbusInverter(battery), getTestConfig(), fakeStorage());
+        let initialized = false;
+        const init = bms.init().then(() => { initialized = true; });
+        await sleep(5);
+        expect(initialized).toBe(false);
+        ready();
+        await init;
+    });
+
+    it('Should wait for a charge info reply, not other replies, before shutdown', async () => {
+        const battery = new FakeBattery();
+        const inverter = getInverter();
+        const bms = new BMS(battery, inverter, getCanbusInverter(battery), getTestConfig(), fakeStorage());
+        await bms.init();
+        bms.start();
+        await sleep(0);
+        let done = false;
+        const wait = bms.waitForChargeInfoReply(5_000).then(() => { done = true; });
+        inverter.mockPacketFromInverter(getRequestPacket(Command.GetAlarmInfo, 2));
+        await sleep(100);
+        expect(done).toBe(false);
+        inverter.mockPacketFromInverter(getRequestPacket(Command.GetChargeDischargeInfo, 2));
+        await wait;
+        bms.stop();
+    });
+
+    it('Should give up waiting for a reply after the time limit', async () => {
+        const battery = new FakeBattery();
+        const bms = new BMS(battery, getInverter(), getCanbusInverter(battery), getTestConfig(), fakeStorage());
+        await bms.waitForChargeInfoReply(10);
+    });
+
+    it.each([
+        { name: 'recent', ageMs: 1_000, replies: 1 },
+        { name: 'too old', ageMs: 6_000, replies: 0 },
+    ])('Should answer before init only if saved readings are recent: $name', async ({ ageMs, replies }) => {
+        const battery = new FakeBattery();
+        vi.spyOn(battery, 'restoreReadings').mockImplementation(() => { battery.lastUpdateDate = Date.now() - ageMs; });
+        const storage = fakeStorage();
+        storage.get = () => ({ lastFullCharge: Date.now(), lastReadings: { modules: {} } });
+        const inverter = getInverter();
+        const writePacket = vi.spyOn(inverter, 'writePacket');
+        const readPacket = vi.spyOn(inverter, 'readPacket');
+        const bms = new BMS(battery, inverter, getCanbusInverter(battery), getTestConfig(), storage);
+        bms.resumeFromSavedReadings();
+        inverter.mockPacketFromInverter(getRequestPacket(Command.GetChargeDischargeInfo, 2));
+        await sleep(5);
+        expect(writePacket).toHaveBeenCalledTimes(replies);
+        // start() must not add a second reader
+        const reads = readPacket.mock.calls.length;
+        await bms.init();
+        bms.start();
+        expect(readPacket.mock.calls.length).toBe(replies ? reads : 1);
+        bms.stop();
+    });
+
+    it('Should save the battery readings when stopping', async () => {
+        const battery = new FakeBattery();
+        const readings = { shunt: { soc: 0.5, timestamp: 1234 }, modules: {} };
+        vi.spyOn(battery, 'getReadings').mockReturnValue(readings);
+        const storage = fakeStorage();
+        const update = vi.spyOn(storage, 'update');
+        const bms = new BMS(battery, getInverter(), getCanbusInverter(battery), getTestConfig(), storage);
+        bms.stop();
+        expect(update).toHaveBeenCalledWith({ lastReadings: readings });
+    });
+
     it('Should call canbus.open()', async () => {
         const {bms, open} = await getBmsWithCanbus();
         expect(open).toHaveBeenCalled();
@@ -358,6 +446,7 @@ function getInverter() {
         },
         writePacket: async (_packet: Buffer) => {
         },
+        discardPendingPackets() { },
         close() { },
         isConnected: true,
         packetStats: new PacketStats(),

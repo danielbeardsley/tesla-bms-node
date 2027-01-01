@@ -111,6 +111,9 @@ export class SerialWrapper {
             resolve(buffer);
             return true;
          });
+         // The data may already be here. Without this we'd return it only when
+         // more arrives, and stay one or more packets behind from then on.
+         this.processReadQueue();
       });
    }
 
@@ -146,6 +149,14 @@ export class SerialWrapper {
 
    get isConnected(): boolean {
       return this.port?.isOpen ?? false;
+   }
+
+   /**
+    * Drop everything up to and including the last delimiter, keeping the start
+    * of a packet that's still arriving.
+    */
+   discardThroughLast(delimiter: number): void {
+      this.buffer = this.buffer.slice(this.buffer.lastIndexOf(delimiter) + 1);
    }
 
    flushInput(): void {

@@ -4,9 +4,29 @@ import { logger } from "./logger";
 import { promises as fsPromises } from 'node:fs';
 import { dirname } from 'node:path';
 
+// Timestamps are when the reading was taken, in ms since the epoch
+const BatteryReadingsSchema = z.object({
+   shunt: z.optional(z.object({
+      soc: z.number().min(0).max(1),
+      timestamp: z.number(),
+   })),
+   // Keyed by module number
+   modules: z.record(z.object({
+      // Same limits TeslaModule clamps live readings to
+      cellVoltages: z.array(z.number().min(2.5).max(4.3)).length(6),
+      temperatures: z.array(z.number().min(-40).max(100)).length(2),
+      timestamp: z.number(),
+   })),
+});
+
+export type BatteryReadings = z.infer<typeof BatteryReadingsSchema>;
+
 const StorageSchema = z.object({
    lastFullCharge: z.optional(z.number()),
    highCapacityModeValidUntil: z.optional(z.number()),
+   // Saved at shutdown so we can answer the inverter right after a restart.
+   // If it's invalid, drop only this, not the rest of the file.
+   lastReadings: z.optional(BatteryReadingsSchema).catch(undefined),
 });
 
 export type StorageValues = z.infer<typeof StorageSchema>;
@@ -19,6 +39,7 @@ export type StorageInterface = {
 export class Storage implements StorageInterface {
    private data: StorageValues;
    private filename: string = './storage.json';
+   private lastWrite: Promise<void> = Promise.resolve();
 
    constructor(storageFilename: string) {
       this.loadDefaults();
@@ -58,7 +79,10 @@ export class Storage implements StorageInterface {
          return Promise.resolve();
       }
       this.data = newStorage;
-      return writeJsonFile(this.filename, this.data);
+      // One write at a time, overlapping writes can corrupt the file
+      const write = () => writeJsonFile(this.filename, newStorage);
+      this.lastWrite = this.lastWrite.then(write, write);
+      return this.lastWrite;
    }
 }
 

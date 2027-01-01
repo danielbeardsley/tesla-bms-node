@@ -24,6 +24,43 @@ describe('Shunt', () => {
       expect(shunt.getSOC()).toBe(undefined);
    });
 
+   it('should only be ready after a valid state of charge', async () => {
+      const port = await getOpenedPort();
+      const {shunt, waitForData} = getShunt(port);
+      let ready = false;
+      void shunt.ready.then(() => { ready = true; });
+      emitFrame(port, { I: 13000, SOC: 500 }, { badChecksum: true });
+      emitFrame(port, { H1: 5 });
+      // Held in the parser until the flush, see emitFrame()
+      emitFrame(port, { I: 13000, SOC: 500 });
+      await waitForData(2);
+      expect(ready).toBe(false);
+      flushParser(port);
+      await shunt.ready;
+      expect(shunt.getSOC()).toBe(0.5);
+   });
+
+   it('should use a restored state of charge until live data arrives', async () => {
+      const port = await getOpenedPort();
+      const {shunt} = getShunt(port);
+      shunt.restoreSOC(0.7, Date.now() - 5_000);
+      expect(shunt.getSOC()).toBe(0.7);
+      expect(shunt.getCurrent()).toBe(undefined);
+      emitFrame(port, { I: 13000, SOC: 500 });
+      flushParser(port);
+      await shunt.ready;
+      expect(shunt.getSOC()).toBe(0.5);
+   });
+
+   it('should ignore a restored state of charge that is old or from the future', async () => {
+      const {shunt: old} = getShunt(await getOpenedPort());
+      old.restoreSOC(0.7, Date.now() - 301_000);
+      expect(old.getSOC()).toBe(undefined);
+      const {shunt: future} = getShunt(await getOpenedPort());
+      future.restoreSOC(0.7, Date.now() + 60_000);
+      expect(future.getSOC()).toBe(undefined);
+   });
+
    it('should average current samples and reset on read', async () => {
       const port = await getOpenedPort();
       const {shunt, waitForData} = getShunt(port);

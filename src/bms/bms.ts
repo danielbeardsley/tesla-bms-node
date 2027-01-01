@@ -24,6 +24,9 @@ import { registerChargingRoutes } from '../server/charging-routes';
 import type { InverterMonitorI } from '../inverter/luxpower/dongle-client';
 
 const BATTERY_ADDRESS = 2;
+const SHUNT_READY_TIMEOUT_MS = 10_000;
+// Closing a port can drop bytes that are still in the USB adapter
+const REPLY_TRANSMIT_MS = 50;
 
 class BMS {
     private battery: BatteryI;
@@ -41,11 +44,15 @@ class BMS {
     }
     public readonly inverterRs485Downtime: Downtime;
     private inverterMonitor?: InverterMonitorI;
+    private storage: StorageInterface;
+    private onChargeInfoReply?: () => void;
+    private answeringInverter = false;
 
     constructor(battery: BatteryI, inverter: Inverter, canbusInverter: CanbusSerialPortI, config: Config, storage: StorageInterface, app?: Application, inverterMonitor?: InverterMonitorI) {
         this.battery = battery;
         this.inverterMonitor = inverterMonitor;
         this.config = config;
+        this.storage = storage;
         this.inverter = inverter;
         this.canbusInverter = canbusInverter;
         inverterLogger.info("Using config %j", config.inverter);
@@ -68,14 +75,54 @@ class BMS {
         );
     }
 
+    /**
+     * Start answering the inverter from the readings the last run saved, if
+     * they're recent enough. Otherwise start() does it, after live readings.
+     */
+    public resumeFromSavedReadings() {
+        const readings = this.storage.get().lastReadings;
+        if (!readings) {
+            return;
+        }
+        this.battery.restoreReadings(readings);
+        if (this.isBatteryInfoRecent() && this.battery.shunt.getSOC() !== undefined) {
+            logger.info("Answering the inverter from saved battery readings");
+            this.answerInverter();
+        }
+    }
+
+    private answerInverter() {
+        if (this.answeringInverter) {
+            return;
+        }
+        this.answeringInverter = true;
+        this.inverter.discardPendingPackets();
+        void this.listenForInverterPacket();
+    }
+
+    private isBatteryInfoRecent() {
+        return Date.now() - this.battery.getLastUpdateDate() < this.config.bms.batteryRecencyLimitS * 1000;
+    }
+
     async init() {
         await this.battery.stopBalancing();
         await this.battery.readAll();
-        // Wait up to 10 seconds for shunt to be ready, otherwise, move on.
+        // Without a state of charge we'd fall back to guessing it from voltage.
+        // After a quick restart we already have one, saved by the last run.
+        if (this.battery.shunt.getSOC() === undefined) {
+            await this.waitForShunt();
+        }
+    }
+
+    // Wait up to 10 seconds for shunt to be ready, otherwise, move on.
+    private async waitForShunt() {
+        let timer: NodeJS.Timeout | undefined;
         await Promise.race([
            this.battery.shunt.ready,
-           sleep(10_000)
+           new Promise(resolve => { timer = setTimeout(resolve, SHUNT_READY_TIMEOUT_MS); })
         ]);
+        // A pending timer would keep the process from exiting
+        clearTimeout(timer);
     }
 
     private async listenForInverterPacket() {
@@ -148,6 +195,9 @@ class BMS {
 
         if (responsePacket) {
             await this.inverter.writePacket(responsePacket);
+            if (packet.command === Command.GetChargeDischargeInfo) {
+                this.onChargeInfoReply?.();
+            }
         }
     }
 
@@ -156,8 +206,9 @@ class BMS {
         if (this.batteryTimer) {
             throw new Error("BMS already running");
         }
-        void this.monitorBattery();
-        void this.listenForInverterPacket();
+        // Every pass records history, so wait for a live current reading
+        void this.waitForShunt().then(() => this.monitorBattery());
+        this.answerInverter();
         void this.canbusInverter.open().then(() => this.startCanbusTransmission());
     }
 
@@ -174,16 +225,50 @@ class BMS {
         }, intervalMs);
     }
 
-    public stop() {
+    /**
+     * Resolves just after we next answer a charge info request, or after
+     * maxWaitMs. Stopping then gives the next process the most time to start
+     * before the inverter asks again.
+     */
+    public async waitForChargeInfoReply(maxWaitMs: number) {
+        if (!this.inverterRs485Downtime.getDowntime().isUp) {
+            return;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        const replied = await new Promise<boolean>(resolve => {
+            this.onChargeInfoReply = () => resolve(true);
+            timer = setTimeout(() => resolve(false), maxWaitMs);
+        });
+        clearTimeout(timer);
+        this.onChargeInfoReply = undefined;
+        if (replied) {
+            await sleep(REPLY_TRANSMIT_MS);
+        }
+    }
+
+    /**
+     * Closes everything right away. Resolves once our state is saved.
+     */
+    public stop(): Promise<void> {
         logger.info('Stopping BMS...');
         this.stopping = true;
         clearTimeout(this.batteryTimer);
         clearInterval(this.inverterTimer);
+        const saved = this.saveReadings();
         this.battery.close();
         this.inverter.close();
         this.canbusInverter.close();
         this.inverterMonitor?.stop();
         logger.info('BMS stopped');
+        return saved;
+    }
+
+    private async saveReadings() {
+        try {
+            await this.storage.update({ lastReadings: this.battery.getReadings() });
+        } catch (err) {
+            logger.error("Failed to save the battery readings", err);
+        }
     }
 
     public getSerialConnected() {
@@ -203,7 +288,7 @@ class BMS {
     }
 
     private getChargeDischargeInfo(): ChargeInfo {
-        const batteryInfoRecent = Date.now() - this.battery.getLastUpdateDate() < this.config.bms.batteryRecencyLimitS * 1000;
+        const batteryInfoRecent = this.isBatteryInfoRecent();
         const safeTemp = this.battery.isTemperatureSafe();
         const tempRange = this.battery.getTemperatureRange();
 
@@ -247,6 +332,9 @@ class BMS {
 
 
     private async monitorBattery() {
+        if (this.stopping) {
+            return;
+        }
         const now = Date.now();
         try {
             batteryLogger.debug("Starting work loop");
@@ -255,6 +343,10 @@ class BMS {
             logger.error(err)
         }
         batteryLogger.verbose("Finished work loop in %d ms", Date.now() - now);
+        // We may have been stopped during the work above
+        if (this.stopping) {
+            return;
+        }
         const refreshDelay = this.config.bms.intervalS * 1000
         this.batteryTimer = setTimeout(
             this.monitorBattery.bind(this),

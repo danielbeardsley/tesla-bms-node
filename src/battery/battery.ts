@@ -6,6 +6,7 @@ import { logger } from '../logger';
 import { Shunt } from './shunt';
 import { TeslaComms } from './tesla-comms';
 import { Downtime } from '../history/downtime';
+import type { BatteryReadings } from '../storage';
 
 export interface BatteryI {
    modules: { [key: number]: BatteryModuleI };
@@ -22,6 +23,8 @@ export interface BatteryI {
    getTemperatureRange(): { min: number, max: number, spread: number };
    getLastUpdateDate(): number;
    isTemperatureSafe(): boolean;
+   getReadings(): BatteryReadings;
+   restoreReadings(readings: BatteryReadings): void;
    close(): void;
    readonly isConnected: boolean;
    readonly downtime: Downtime;
@@ -137,6 +140,48 @@ export class Battery implements BatteryI {
     */
    getLastUpdateDate() {
       return Math.min(...Object.values(this.modules).map((m) => m.lastUpdate));
+   }
+
+   /**
+    * The latest readings, to save for the next run
+    */
+   getReadings(): BatteryReadings {
+      const soc = this.shunt.getSOC();
+      const modules: BatteryReadings['modules'] = {};
+      for (const [id, module] of Object.entries(this.modules)) {
+         // Zero means it was never read
+         if (module.lastUpdate) {
+            modules[id] = {
+               cellVoltages: [...module.cellVoltages],
+               temperatures: [...module.temperatures],
+               timestamp: module.lastUpdate,
+            };
+         }
+      }
+      return {
+         shunt: soc === undefined ? undefined : { soc, timestamp: this.shunt.getLastUpdate() },
+         modules,
+      };
+   }
+
+   /**
+    * Use readings from before a restart until live ones replace them. They keep
+    * their original timestamps, so they expire like any other reading.
+    */
+   restoreReadings(readings: BatteryReadings) {
+      if (readings.shunt) {
+         this.shunt.restoreSOC(readings.shunt.soc, readings.shunt.timestamp);
+      }
+      const now = Date.now();
+      for (const [id, module] of Object.entries(this.modules)) {
+         const saved = readings.modules[id];
+         // A timestamp in the future (the clock changed) would never expire
+         if (saved && module.lastUpdate === 0 && saved.timestamp <= now) {
+            module.cellVoltages = [...saved.cellVoltages];
+            module.temperatures = [...saved.temperatures];
+            module.lastUpdate = saved.timestamp;
+         }
+      }
    }
 
    /**

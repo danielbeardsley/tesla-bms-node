@@ -1,36 +1,25 @@
+import './src/compile-cache'; // must be first
 import { Battery } from './src/battery/battery';
 import { TeslaComms } from './src/battery/tesla-comms';
 import { SerialWrapper } from './src/comms/serial-wrapper';
 import { getConfig } from './src/config';
 import { Downtime } from './src/history/downtime';
 import { BMS } from './src/bms/bms';
-import { startServer } from './src/server/server';
 import { Pylontech } from './src/inverter/pylontech';
 import { CanbusSerialPort } from './src/inverter/canbus';
 import { SerialPort } from 'serialport';
 import { VictronSmartShunt } from './src/battery/shunt';
 import { batteryLogger, inverterLogger, logger } from './src/logger';
-import { discoverModules } from './src/battery/tesla-module-factory';
+import { createModules, verifyModules } from './src/battery/tesla-module-factory';
 import { Storage } from './src/storage';
 import { LuxpowerDongle } from './src/inverter/luxpower/dongle-client';
 
-async function getTeslaComms() {
+function getTeslaComms() {
    const config = getConfig();
    const serialConfig = config.battery.serialPort;
    const serial = new SerialWrapper(serialConfig.deviceName, TeslaComms.BAUD, "tesla bms ttl");
    void serial.open();
    return new TeslaComms(serial);
-}
-
-async function getBattery() {
-   const config = getConfig();
-   batteryLogger.info('Starting battery communications');
-   const teslaComms = await getTeslaComms();
-   batteryLogger.info('Tesla comms initialized');
-   batteryLogger.info('Discovering battery modules');
-   const modules = await discoverModules(teslaComms, config, true);
-   const battery = new Battery(modules, getShunt(), config, teslaComms);
-   return battery;
 }
 
 function getShunt() {
@@ -46,7 +35,7 @@ function getShunt() {
    return new VictronSmartShunt(port, downtime);
 }
 
-async function getInverter() {
+function getInverter() {
    const config = getConfig();
    inverterLogger.info('Starting inverter communications');
    const inverterConfig = config.inverter.serialPort;
@@ -56,7 +45,6 @@ async function getInverter() {
       'pylontech RS485 inverter',
    );
    void serial.open();
-   inverterLogger.info('Serial port open');
    return new Pylontech(serial);
 }
 
@@ -83,32 +71,60 @@ function getInverterMonitor() {
    return dongle;
 }
 
+// The inverter asks for charge info about every 6.5s
+const MAX_SHUTDOWN_WAIT_MS = 8_000;
+
 async function main() {
    const config = getConfig();
    const storage = new Storage('./storage.json');
    await storage.load();
 
+   // Start opening all the ports first: it happens in the background, while
+   // the HTTP server code (slow to load) blocks this thread.
+   batteryLogger.info('Starting battery communications');
+   const teslaComms = getTeslaComms();
+   const shunt = getShunt();
+   const inverter = getInverter();
+
    // Start HTTP server early so the config UI is available even if
    // hardware initialization blocks or fails.
    const appServer = config.history.httpPort
-      ? startServer(config.history.httpPort)
+      ? (await import('./src/server/server')).startServer(config.history.httpPort)
       : undefined;
 
-   const battery = await getBattery();
-   const inverter = await getInverter();
+   const battery = new Battery(createModules(teslaComms, config), shunt, config, teslaComms);
    const canbusInverter = await getCanbusInverter(battery);
    const inverterMonitor = getInverterMonitor();
    const bms = new BMS(battery, inverter, canbusInverter, config, storage, appServer?.app, inverterMonitor);
+   bms.resumeFromSavedReadings();
+   batteryLogger.info('Discovering battery modules');
+   await verifyModules(teslaComms, config, true);
    await bms.init();
    await bms.start();
 
-   function shutdown() {
+   let shutdownRequested = false;
+   let stopped = false;
+
+   async function shutdown() {
+      // A second signal means stop right now
+      if (!shutdownRequested) {
+         shutdownRequested = true;
+         logger.info('Shutting down after the next inverter reply...');
+         await bms.waitForChargeInfoReply(MAX_SHUTDOWN_WAIT_MS);
+      }
+      if (stopped) {
+         return;
+      }
+      stopped = true;
       logger.info('Shutting down...');
-      bms.stop();
+      const saved = bms.stop();
       if (appServer) {
          appServer.server.close();
       }
+      await saved;
       logger.info('Shutdown complete');
+      // Don't wait on open HTTP connections or timers, every second counts
+      process.exit(0);
    }
 
    process.on('SIGTERM', shutdown);
